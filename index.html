@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Let's Go NMR</title>
+<meta name="claude:search" content="Let's Go NMR is a free NMR spectrum viewer and processor that runs in the browser. Open JCAMP-DX, CSV or Bruker data, then phase, baseline-correct, reference, pick peaks, integrate and analyse multiplets, copy an ACS-style characterization string, export SVG or PNG figures and work out polymer Mn by end-group analysis. Light, clean workspace with a large interactive spectrum plot, similar to MestReNova or nmrium.">
+<style>
+:root{color-scheme:light;--bg:#f3f6fb;--bg2:#ffffff;--bg3:#eef2f8;--line:#d2d9e6;--ink:#121a33;--mute:#5a6480;--a:#0a7f86;--y:#1f5fd6;--r:#d9480f;--b:#1f5fd6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;line-height:1.05;margin:0}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--bg3);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 14px;cursor:pointer;font-weight:500}
+button:hover{border-color:var(--a)}button[aria-pressed=true]{background:var(--a);color:#fff;border-color:var(--a);font-weight:700}
+button.pri{background:var(--y);color:#fff;border-color:var(--y);font-weight:700}
+input,select{background:#fff;border:1px solid var(--line);border-radius:8px;min-height:44px;padding:6px 10px;font-size:16px}
+:focus-visible{outline:2px solid var(--r);outline-offset:2px}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:8px 20px;padding:18px clamp(14px,3vw,28px) 10px;max-width:1400px;margin:auto}
+header h1{font-size:clamp(30px,5vw,46px);font-weight:800;letter-spacing:-.01em}
+header h1 b{color:var(--a)}
+header p{margin:0;color:var(--mute);font-size:15px;max-width:52ch}
+</style>
+<header>
+<h1>Let’s Go <b>NMR</b></h1>
+<p>Free NMR processing in your browser. Spectra are read on your device and never uploaded.</p>
+</header>
+
+<style>
+main{max-width:1400px;margin:auto;padding:0 clamp(10px,3vw,28px) 40px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 0}
+.bar .grp{display:flex;gap:4px;flex-wrap:wrap}
+.bar .sep{flex:1}
+#plot{position:relative;background:#fff;box-shadow:0 1px 3px rgba(18,26,51,.06);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+#cv{display:block;width:100%;height:clamp(320px,56vh,640px);touch-action:none;cursor:crosshair}
+#status{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;color:var(--mute);padding:6px 4px}
+#status b{color:var(--ink);font-weight:500}
+#refbar{display:none;flex-wrap:wrap;gap:8px;align-items:center;background:var(--bg2);border:1px solid var(--r);border-radius:12px;padding:8px 12px;margin-top:6px}
+#refbar input{width:7em}
+@media(max-width:600px){.bar{gap:4px}.bar button{padding:6px 10px;font-size:15px}.bar .sep{display:none}}
+#drop{position:fixed;inset:0;background:rgba(243,246,251,.94);display:none;place-items:center;z-index:9;border:3px dashed var(--a)}
+#drop h2{font-size:34px}
+</style>
+<main>
+<div class="bar" role="toolbar" aria-label="Plot tools">
+ <div class="grp" id="modes">
+  <button data-m="zoom" aria-pressed="true">Zoom</button>
+  <button data-m="pan" aria-pressed="false">Pan</button>
+  <button data-m="peak" aria-pressed="false">Peak</button>
+  <button data-m="int" aria-pressed="false">Integrate</button>
+  <button data-m="ref" aria-pressed="false">Reference</button>
+ </div>
+ <div class="sep"></div>
+ <div class="grp">
+  <button id="bUndo" title="Undo (Ctrl+Z)">Undo</button>
+  <button id="bFit" title="Show full spectrum (F)">Fit</button>
+  <button id="bOut" title="Zoom out">Zoom −</button>
+  <button id="bVu" title="Taller peaks">V +</button>
+  <button id="bVd" title="Shorter peaks">V −</button>
+  <button id="bOpen" class="pri">Open files</button>
+ </div>
+</div>
+<div id="plot"><canvas id="cv" aria-label="NMR spectrum plot"></canvas></div>
+<div id="refbar">
+ <span id="refTxt"></span>
+ <label>Set to <input id="refVal" type="number" step="0.001" inputmode="decimal"> ppm</label>
+ <button id="refOk" class="pri">Apply</button><button id="refNo">Cancel</button>
+</div>
+<div id="status"><span id="stPos">δ —</span><span id="stHint"></span></div>
+
+<style>
+#tabs{display:flex;gap:4px;overflow-x:auto;margin-top:14px;border-bottom:1px solid var(--line)}
+#tabs button{border:0;border-radius:10px 10px 0 0;background:transparent;color:var(--mute);padding:10px 14px;flex:none}
+#tabs button[aria-selected=true]{background:var(--bg2);color:var(--ink);font-weight:700;box-shadow:inset 0 -3px 0 var(--a)}
+.pane{background:var(--bg2);border-radius:0 0 14px 14px;padding:16px clamp(12px,2.5vw,22px) 20px;display:none}
+.pane.on{display:block}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px 28px}
+.pane h3{font-size:20px;margin:4px 0 10px}
+.hint{color:var(--mute);font-size:14px;margin:6px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.f{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+.fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+ul.sp{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+ul.sp li{display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:4px 6px 4px 12px}
+ul.sp li.on{border-color:var(--a)}
+ul.sp .nm{flex:1;cursor:pointer;padding:8px 0;overflow-wrap:anywhere}
+ul.sp .nm small{display:block;color:var(--mute)}
+.dot{width:14px;height:14px;border-radius:50%;flex:none}
+ul.sp button{min-width:44px;padding:4px 8px}
+table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+th{text-align:left;color:var(--mute);font-weight:500;font-size:13px;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:4px 8px;border-bottom:1px solid #e6ebf3}
+td button{min-height:36px;padding:2px 10px}
+td input{width:6.5em;min-height:36px}
+.tb{max-height:300px;overflow:auto}
+#si{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px;white-space:pre-wrap;font-size:16px;line-height:1.6;min-height:3em}
+.big{display:flex;gap:28px;flex-wrap:wrap;margin:14px 0}
+.big div{font-size:14px;color:var(--mute)}.big b{display:block;font:800 clamp(30px,5vw,44px)/1.05 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--y)}
+input[type=range]{padding:0;flex:1;min-width:140px;accent-color:var(--a)}
+.ph{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ph input[type=number]{width:6em}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#fff;font-weight:700;padding:10px 18px;border-radius:12px;display:none;z-index:10;max-width:90vw}
+dialog{background:var(--bg2);color:var(--ink);border:1px solid var(--line);border-radius:14px;max-width:min(92vw,900px)}
+dialog img{max-width:100%;background:#fff}
+</style>
+<div id="tabs" role="tablist">
+ <button role="tab" data-t="spectra" aria-selected="true">Spectra</button>
+ <button role="tab" data-t="proc" aria-selected="false">Process</button>
+ <button role="tab" data-t="peaks" aria-selected="false">Peaks &amp; integrals</button>
+ <button role="tab" data-t="report" aria-selected="false">Report</button>
+ <button role="tab" data-t="poly" aria-selected="false">Polymer</button>
+ <button role="tab" data-t="sim" aria-selected="false">Simulate</button>
+</div>
+<section class="pane on" id="p-spectra"></section>
+<section class="pane" id="p-proc"></section>
+<section class="pane" id="p-peaks"></section>
+<section class="pane" id="p-report"></section>
+<section class="pane" id="p-poly"></section>
+<section class="pane" id="p-sim"></section>
+</main>
+<input type="file" id="fin" multiple hidden>
+<input type="file" id="din" webkitdirectory multiple hidden>
+<div id="drop"><h2>Drop spectra to open</h2></div>
+<div id="toast" role="status"></div>
+<dialog id="dlg"><p id="dlgT"></p><img id="dlgI" alt="Exported figure"><div class="row"><button id="dlgX">Close</button></div></dialog>
+<datalist id="solvs"><option>CDCl3</option><option>DMSO-d6</option><option>D2O</option><option>CD3OD</option><option>C6D6</option><option>Acetone-d6</option><option>CD3CN</option><option>CD2Cl2</option></datalist>
+
+<script>
+{
+const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COL=['#0b6e99','#d9480f','#6741d9','#2b8a3e','#c2255c','#495057'];
+const PCOL=['#000000','#3b4fd8','#e8452c','#0b7f86','#a2318f','#666666'];
+const SOLV={'CDCl3':[7.26,77.16],'DMSO-d6':[2.50,39.52],'D2O':[4.79,null],'CD3OD':[3.31,49.00],'C6D6':[7.16,128.06],'Acetone-d6':[2.05,29.84],'CD3CN':[1.94,1.32],'CD2Cl2':[5.32,53.84]};
+const SUP='⁰¹²³⁴⁵⁶⁷⁸⁹',SUB='₀₁₂₃₄₅₆₇₈₉';
+const sup=t=>t.replace(/\d/g,d=>SUP[d]),sub=t=>t.replace(/\d/g,d=>SUB[d]);
+let S=[],act=-1,stacked=false,mode='zoom',view={xL:10,xR:0,vs:1},U=[],refPick=null,drag=null,pinch=null,tab='spectra',thr=5,lastTap=0;
+let poly={e:0,r:1,nhE:3,nhR:4,mR:44.05,mE:32.04};
+const ptrs=new Map();
+const cv=$('cv'),ctx=cv.getContext('2d');
+const A=()=>S[act];
+const ppm=(s,i)=>s.x0+i*s.dx+s.shift, idx=(s,p)=>(p-s.shift-s.x0)/s.dx;
+const dec=s=>s.unit==='Hz'?2:s.nuc==='1H'?3:2;
+const dom=s=>s.unit==='Hz'?'Hz':s.nuc,domOf=()=>{const s=A()&&A().vis?A():S.find(x=>x.vis);return s?dom(s):''};
+const unitOf=()=>{const s=A()&&A().vis?A():S.find(x=>x.vis);return s&&s.unit==='Hz'?'Hz':'ppm'};
+let showSticks=true;
+
+/* ---------- spectrum model ---------- */
+function mk(o){
+ const s=Object.assign({name:'Spectrum',nuc:'1H',sf:400,solvent:'CDCl3',shift:0,y0:null,re:null,im:null,ph0:0,ph1:0,bl:-1,peaks:[],ints:[],scale:null,vis:true,unit:'ppm',sticks:null,sim:false},o);
+ s.id=s.id||Math.random().toString(36).slice(2,9);
+ s.color=s.color||COL[S.length%COL.length];
+ s.n=(s.re||s.y0).length;
+ recompute(s);return s;
+}
+function phased(s){const n=s.n,y=new Float64Array(n),R=Math.PI/180;for(let i=0;i<n;i++){const t=(s.ph0+s.ph1*(i/(n-1)-.5))*R;y[i]=s.re[i]*Math.cos(t)-s.im[i]*Math.sin(t)}return y}
+function recompute(s){
+ const y=s.re?phased(s):Float64Array.from(s.y0);
+ if(s.bl>=0){const c=blFit(y,s.bl),n=y.length;for(let i=0;i<n;i++)y[i]-=pv(c,2*i/(n-1)-1)}
+ s.y=y;let m=0;for(let i=0;i<y.length;i++)if(y[i]>m)m=y[i];s.ymax=m||1;
+}
+function pv(c,x){let v=0;for(let k=c.length-1;k>=0;k--)v=v*x+c[k];return v}
+function lsq(xs,ys,use,o){
+ const m=o+1,M=Array.from({length:m},()=>new Float64Array(m+1));
+ for(let j=0;j<xs.length;j++){if(!use[j])continue;const p=[1];for(let k=1;k<m;k++)p.push(p[k-1]*xs[j]);for(let a=0;a<m;a++){for(let b=0;b<m;b++)M[a][b]+=p[a]*p[b];M[a][m]+=p[a]*ys[j]}}
+ for(let a=0;a<m;a++){let pi=a;for(let r=a+1;r<m;r++)if(Math.abs(M[r][a])>Math.abs(M[pi][a]))pi=r;[M[a],M[pi]]=[M[pi],M[a]];const d=M[a][a]||1e-30;for(let r=0;r<m;r++){if(r===a)continue;const f=M[r][a]/d;for(let c=a;c<=m;c++)M[r][c]-=f*M[a][c]}}
+ return M.map((r,a)=>r[m]/(r[a]||1e-30));
+}
+function blFit(y,o){
+ const n=y.length,st=Math.max(1,Math.floor(n/2048)),xs=[],ys=[];
+ for(let i=0;i<n;i+=st){xs.push(2*i/(n-1)-1);ys.push(y[i])}
+ let use=xs.map(()=>true),c=[0];
+ for(let it=0;it<12;it++){c=lsq(xs,ys,use,o);const r=ys.map((v,j)=>v-pv(c,xs[j]));let sd=0,k=0;r.forEach((v,j)=>{if(use[j]){sd+=v*v;k++}});sd=Math.sqrt(sd/Math.max(k,1));const nu=r.map(v=>v<2*sd);if(nu.filter(Boolean).length>o+4)use=nu}
+ return c;
+}
+function autoPhase(s){
+ const B=Math.max(1,Math.floor(s.n/4096)),re=[],im=[];
+ for(let i=0;i+B<=s.n;i+=B){let a=0,b=0;for(let k=i;k<i+B;k++){a+=s.re[k];b+=s.im[k]}re.push(a);im.push(b)}
+ const m=re.length,R=Math.PI/180;
+ const f=(p0,p1)=>{let neg=0,tot=0,sum=0;for(let i=0;i<m;i++){const t=(p0+p1*(i/(m-1)-.5))*R,v=re[i]*Math.cos(t)-im[i]*Math.sin(t);sum+=v;tot+=v*v;if(v<0)neg+=v*v}return neg/(tot||1)+(sum<0?1:0)};
+ let b=[0,0,Infinity];
+ for(let p1=-360;p1<=360;p1+=15)for(let p0=-180;p0<180;p0+=5){const v=f(p0,p1);if(v<b[2])b=[p0,p1,v]}
+ const c=[b[0],b[1]];for(let p1=c[1]-15;p1<=c[1]+15;p1+=1)for(let p0=c[0]-5;p0<=c[0]+5;p0+=.5){const v=f(p0,p1);if(v<b[2])b=[p0,p1,v]}
+ s.ph0=+((((b[0]+180)%360+360)%360)-180).toFixed(1);s.ph1=+b[1].toFixed(1);
+}
+function refineIdx(y,i){const a=y[i-1],b=y[i],c=y[i+1],d=a-2*b+c;return d<0?i+.5*(a-c)/d:i}
+function viewIdx(s){const a=idx(s,view.xL),b=idx(s,view.xR);return[Math.max(2,Math.floor(Math.min(a,b))),Math.min(s.n-3,Math.ceil(Math.max(a,b)))]}
+function pickPeaks(s,frac){
+ const[i0,i1]=viewIdx(s),y=s.y;let mx=0;for(let i=i0;i<=i1;i++)if(y[i]>mx)mx=y[i];
+ const t=mx*frac,out=[];
+ for(let i=i0;i<=i1;i++){const v=y[i];if(v>t&&v>y[i-1]&&v>=y[i+1]&&v>y[i-2]&&v>=y[i+2])out.push(+refineIdx(y,i).toFixed(3))}
+ s.peaks=s.peaks.filter(p=>p<i0||p>i1).concat(out).sort((a,b)=>a-b);
+}
+function area(s,g){let a=0;for(let i=Math.ceil(g.a);i<=Math.floor(g.b);i++)a+=s.y[i];return a*Math.abs(s.dx)}
+function normInt(s,g){const a=area(s,g);if(!s.scale)return a;return a/s.scale}
+function autoInt(s){
+ const sv=SOLV[s.solvent],res=sv?(s.nuc==='13C'?sv[1]:sv[0]):null;
+ const ps=s.peaks.map(p=>({p,d:ppm(s,p)})).filter(o=>!(res!=null&&Math.abs(o.d-res)<.02)&&Math.abs(o.d)>.02).sort((a,b)=>b.d-a.d);
+ const gap=20/s.sf,pad=10/s.sf,gr=[];
+ for(const o of ps){const g=gr[gr.length-1];if(g&&g.lo-o.d<gap)g.lo=o.d;else gr.push({hi:o.d,lo:o.d})}
+ s.ints=gr.map(g=>{const a=idx(s,g.hi+pad),b=idx(s,g.lo-pad);return{a:Math.min(a,b),b:Math.max(a,b)}});
+ const ar=s.ints.map(g=>area(s,g)).filter(v=>v>0);s.scale=ar.length?Math.min(...ar):null;
+}
+
+/* ---------- multiplets & report ---------- */
+function classify(ps,sf){
+ const n=ps.length;if(!n)return{t:'m',J:[]};
+ const mean=ps.reduce((a,p)=>a+p.d,0)/n;if(n===1)return{t:'s',c:ps[0].d,J:[]};
+ const sp=[];for(let i=1;i<n;i++)sp.push((ps[i-1].d-ps[i].d)*sf);
+ const h=ps.map(p=>p.h),eq=(a,b)=>Math.abs(a-b)<=Math.max(.6,.12*Math.max(a,b));
+ const symH=h.every((v,i)=>Math.abs(v-h[n-1-i])<=.35*Math.max(v,h[n-1-i]));
+ if(!symH)return{t:'m',J:[]};
+ const allEq=sp.every(v=>eq(v,sp[0])),Jm=sp.reduce((a,b)=>a+b,0)/sp.length;
+ const nm={2:'d',3:'t',4:'q',5:'p',6:'h',7:'hept'};
+ if(n===2)return{t:'d',c:mean,J:[Jm]};
+ if(allEq&&nm[n]&&h[Math.floor(n/2)]>h[0]*1.3)return{t:nm[n],c:mean,J:[Jm]};
+ if(n===4&&eq(sp[0],sp[2]))return{t:'dd',c:mean,J:[sp[0]+sp[1],(sp[0]+sp[2])/2]};
+ return{t:'m',J:[]};
+}
+function multiplets(s){
+ return s.ints.map((g,k)=>{
+  const ps=s.peaks.filter(p=>p>=g.a&&p<=g.b).map(p=>({d:ppm(s,p),h:s.y[Math.round(p)]})).sort((u,v)=>v.d-u.d);
+  const r=classify(ps,s.sf),d1=ppm(s,g.a),d2=ppm(s,g.b),hi=Math.max(d1,d2),lo=Math.min(d1,d2);
+  let c=r.c;if(r.t==='m'&&ps.length){c=(ps[0].d+ps[ps.length-1].d)/2}
+  const mhi=ps.length?ps[0].d:hi,mlo=ps.length?ps[ps.length-1].d:lo;
+  return{k,t:r.t,J:r.J,c:c??(hi+lo)/2,hi:mhi,lo:mlo,nH:normInt(s,g)};
+ }).sort((u,v)=>v.c-u.c);
+}
+function siText(s){
+ if(!s)return'';
+ if(s.unit==='Hz')return'Simulated lab-frame spectrum in Hz. Switch Observe to one nucleus on the Simulate tab to get a ppm spectrum and a characterization line.';
+ const head=`${sup(s.nuc.replace(/\D+$/,''))}${s.nuc.replace(/^\d+/,'')} NMR (${Math.round(s.sf)} MHz, ${sub(s.solvent)}) δ `;
+ if(s.nuc==='1H'){
+  const ms=multiplets(s);if(!ms.length)return head+'— add integrals to build this line.';
+  return head+ms.map(m=>{const h=Math.max(1,Math.round(m.nH))+'H';
+   if(m.t==='m')return m.hi-m.lo>.005?`${m.hi.toFixed(2)} – ${m.lo.toFixed(2)} (m, ${h})`:`${m.c.toFixed(2)} (m, ${h})`;
+   const j=m.J.length?`, J = ${m.J.map(v=>v.toFixed(1)).join(', ')} Hz`:'';return`${m.c.toFixed(2)} (${m.t}${j}, ${h})`}).join(', ')+'.';
+ }
+ const ps=s.peaks.map(p=>ppm(s,p)).sort((a,b)=>b-a);if(!ps.length)return head+'— pick peaks to build this line.';
+ return head+ps.map(v=>v.toFixed(1)).join(', ')+'.';
+}
+
+/* ---------- undo ---------- */
+function pushU(s){s=s||A();if(!s)return;U.push({id:s.id,peaks:s.peaks.slice(),ints:s.ints.map(g=>({...g})),scale:s.scale,shift:s.shift,ph0:s.ph0,ph1:s.ph1,bl:s.bl});if(U.length>60)U.shift()}
+function undo(){const u=U.pop();if(!u)return toast('Nothing to undo');const s=S.find(x=>x.id===u.id);if(!s)return undo();const re=s.ph0!==u.ph0||s.ph1!==u.ph1||s.bl!==u.bl;Object.assign(s,{peaks:u.peaks,ints:u.ints,scale:u.scale,shift:u.shift,ph0:u.ph0,ph1:u.ph1,bl:u.bl});if(re)recompute(s);refresh()}
+
+/* ---------- drawing ---------- */
+const CG=c=>({
+ rect(x,y,w,h,f,a=1){c.globalAlpha=a;c.fillStyle=f;c.fillRect(x,y,w,h);c.globalAlpha=1},
+ path(p,col,w=1,a=1,d){if(p.length<4)return;c.globalAlpha=a;c.strokeStyle=col;c.lineWidth=w;c.lineJoin='round';c.setLineDash(d||[]);c.beginPath();c.moveTo(p[0],p[1]);for(let i=2;i<p.length;i+=2)c.lineTo(p[i],p[i+1]);c.stroke();c.setLineDash([]);c.globalAlpha=1},
+ poly(p,f,a=1){if(p.length<6)return;c.globalAlpha=a;c.fillStyle=f;c.beginPath();c.moveTo(p[0],p[1]);for(let i=2;i<p.length;i+=2)c.lineTo(p[i],p[i+1]);c.closePath();c.fill();c.globalAlpha=1},
+ text(t,x,y,o={}){c.save();c.fillStyle=o.c||'#000';c.font=`${o.w||500} ${o.s||12}px system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif`;c.textAlign=o.al||'center';c.textBaseline=o.b||'middle';c.translate(x,y);if(o.r)c.rotate(o.r*Math.PI/180);c.fillText(t,0,0);c.restore()}
+});
+function SG(W,H){
+ const o=[],f=v=>(+v).toFixed(1),pts=p=>{let s='';for(let i=0;i<p.length;i+=2)s+=(i?'L':'M')+f(p[i])+' '+f(p[i+1]);return s};
+ return{
+  rect(x,y,w,h,c,a=1){o.push(`<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" fill="${c}"${a<1?` fill-opacity="${a}"`:''}/>`)},
+  path(p,c,w=1,a=1,d){if(p.length<4)return;o.push(`<path d="${pts(p)}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round"${a<1?` stroke-opacity="${a}"`:''}${d?` stroke-dasharray="${d.join(' ')}"`:''}/>`)},
+  poly(p,c,a=1){if(p.length<6)return;o.push(`<path d="${pts(p)}Z" fill="${c}"${a<1?` fill-opacity="${a}"`:''}/>`)},
+  text(t,x,y,q={}){const an={left:'start',start:'start',center:'middle',right:'end',end:'end'}[q.al||'center'],bl={middle:'central',top:'hanging',bottom:'text-after-edge',alphabetic:'auto'}[q.b||'middle'];o.push(`<text x="${f(x)}" y="${f(y)}" font-family="Arial, Helvetica, sans-serif" font-size="${q.s||12}" font-weight="${q.w||500}" fill="${q.c||'#000'}" text-anchor="${an}" dominant-baseline="${bl}"${q.r?` transform="rotate(${q.r} ${f(x)} ${f(y)})"`:''}>${esc(t)}</text>`)},
+  out(){return`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n${o.join('\n')}\n</svg>`}
+ };
+}
+const PS={bg:'#ffffff',ax:'#8a94ad',grid:'rgba(18,26,51,0.06)',ink:'#1b2340',mute:'#7a839c',int:'#d9480f',sel:'#0a7f86',ref:'#e03131',sp:(s,k)=>s.color};
+const PP={bg:'#ffffff',ax:'#000000',grid:null,ink:'#000000',mute:'#555555',int:'#3b4fd8',sel:'#3b4fd8',ref:'#e8452c',sp:(s,k)=>PCOL[k%PCOL.length]};
+function geom(W,H){
+ const s=A(),pk=s&&s.vis&&s.peaks.length,ints=s&&s.vis&&s.ints.length;
+ const L={l:14,r:14,t:pk?70:16,b:ints?60:44};const pw=W-L.l-L.r,ph=H-L.t-L.b;
+ const X=p=>L.l+(view.xL-p)/(view.xL-view.xR)*pw,iX=x=>view.xL-(x-L.l)/pw*(view.xL-view.xR);
+ return{L,pw,ph,X,iX,W,H};
+}
+function trace(s,G,Y){
+ const{X,pw}=G,a=idx(s,view.xL),b=idx(s,view.xR),i0=Math.max(0,Math.floor(Math.min(a,b))-1),i1=Math.min(s.n-1,Math.ceil(Math.max(a,b))+1),out=[];
+ if(i1<=i0)return out;const cnt=i1-i0;
+ if(cnt<=pw*2){for(let i=i0;i<=i1;i++)out.push(X(ppm(s,i)),Y(s.y[i]))}
+ else{const per=cnt/pw;for(let c=0;c<pw;c++){const s0=i0+Math.floor(c*per),s1=Math.min(i1,i0+Math.floor((c+1)*per));let mn=Infinity,mx=-Infinity;for(let i=s0;i<=s1;i++){const v=s.y[i];if(v<mn)mn=v;if(v>mx)mx=v}const x=X(ppm(s,s0));out.push(x,Y(mx),x,Y(mn))}}
+ return out;
+}
+function draw(g,W,H,P,live){
+ const G=geom(W,H),{L,pw,ph,X}=G,ay=H-L.b+4;
+ g.rect(0,0,W,H,P.bg);
+ const span=view.xL-view.xR,steps=[.001,.002,.005,.01,.02,.05,.1,.2,.5,1,2,5,10,20,50,100];
+ const st=steps.find(v=>span/v<=Math.max(3,pw/80))||200,dp=Math.max(0,-Math.floor(Math.log10(st)+1e-9));
+ for(let k=Math.ceil(view.xR/st-1e-9);k*st<=view.xL+1e-9;k++){const v=k*st,x=X(v);if(P.grid)g.path([x,L.t,x,ay],P.grid,1);g.path([x,ay,x,ay+5],P.ax,1);g.text((Math.abs(v)<1e-9?0:v).toFixed(dp),x,ay+16,{c:P.ink,s:12})}
+ g.path([L.l,ay,W-L.r,ay],P.ax,1);
+ const un=domOf(),vis=S.map((s,k)=>[s,k]).filter(o=>o[0].vis&&dom(o[0])===un),nv=vis.length;
+ const gap=stacked&&nv>1?Math.min(.7/nv,.22):0,hgt=ph*(1-gap*(nv-1))*.94*view.vs;
+ if(!nv)g.text(S.length?'All spectra hidden':'Open a spectrum to begin',W/2,H/2,{c:P.mute,s:16});
+ vis.forEach(([s,k],j)=>{
+  const base=L.t+ph-j*gap*ph,Y=v=>Math.max(2,base-v/s.ymax*hgt);
+  if(live){s._Y=Y;s._base=base}
+  const isA=k===act;
+  if(isA&&s.ints.length){
+   const ar=s.ints.map(r=>area(s,r)),amax=Math.max(...ar.map(Math.abs),1e-30);
+   s.ints.forEach((r,q)=>{
+    const xa=X(ppm(s,r.a)),xb=X(ppm(s,r.b)),x1=Math.min(xa,xb),x2=Math.max(xa,xb);
+    if(x2<L.l||x1>W-L.r)return;
+    g.rect(x1,L.t,x2-x1,ay-L.t,P.int,.07);
+    let cum=0;const pts=[],i0=Math.ceil(r.a),i1=Math.floor(r.b),sp=Math.max(1,Math.floor((i1-i0)/300)),h0=base-hgt*.04;
+    for(let i=i0;i<=i1;i++){cum+=s.y[i];if((i-i0)%sp===0||i===i1)pts.push(X(ppm(s,i)),h0-cum*Math.abs(s.dx)/amax*hgt*.32)}
+    g.path(pts,P.int,1.3);
+    g.path([x1,ay+24,x2,ay+24],P.int,2);
+    g.text(normInt(s,r).toFixed(2),(x1+x2)/2,ay+39,{c:P.int,s:12,w:700});
+   });
+  }
+  if(s.sticks&&showSticks){const hm=Math.max(...s.sticks.map(t=>t[1]),1e-30),vs=s.sticks.filter(t=>t[0]<=view.xL&&t[0]>=view.xR);if(vs.length<=2500)vs.forEach(t=>{const x=X(t[0]);g.path([x,base,x,Y(t[1]/hm*s.ymax*.9)],P.mute,1,.55)})}
+  g.path(trace(s,G,Y),P.sp(s,k),isA&&nv>1?1.5:1.1);
+  if(stacked&&nv>1)g.text(s.name,W-L.r-4,base-12,{c:P.sp(s,k),s:12,al:'end'});
+  if(isA&&s.peaks.length){
+   const pk=s.peaks.map(p=>({p,x:X(ppm(s,p)),y:Y(s.y[Math.round(p)])})).filter(o=>o.x>=L.l&&o.x<=W-L.r).sort((u,v)=>u.x-v.x);
+   const sp=12,pos=pk.map(o=>o.x);
+   for(let i=1;i<pos.length;i++)pos[i]=Math.max(pos[i],pos[i-1]+sp);
+   if(pos.length){pos[pos.length-1]=Math.min(pos[pos.length-1],W-L.r-6);for(let i=pos.length-2;i>=0;i--)pos[i]=Math.min(pos[i],pos[i+1]-sp)}
+   pk.forEach((o,i)=>{const top=L.t-10;g.path([o.x,Math.max(o.y-5,top),o.x,top,pos[i],L.t-20,pos[i],L.t-24],P.mute,.8);g.text(ppm(s,o.p).toFixed(dec(s)),pos[i],L.t-27,{c:P.ink,s:11,r:-90,al:'start'})});
+  }
+ });
+ g.text(unitOf(),W/2,H-(S.length&&A()&&A().ints.length&&A().vis?6:10),{c:P.mute,s:12});
+ if(live){
+  if(drag&&drag.moved&&(mode==='zoom'||mode==='int')){const x1=Math.min(drag.x0,drag.x),x2=Math.max(drag.x0,drag.x);g.rect(x1,L.t,x2-x1,ay-L.t,mode==='int'?P.int:P.sel,.18)}
+  if(refPick){const s=S.find(x=>x.id===refPick.id);if(s){const x=X(ppm(s,refPick.i));g.path([x,L.t,x,ay],P.ref,1.5,1,[5,4])}}
+ }
+}
+let rq=0;
+function render(){if(rq)return;rq=requestAnimationFrame(()=>{rq=0;const r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1;if(!r.width)return;cv.width=Math.round(r.width*d);cv.height=Math.round(r.height*d);ctx.setTransform(d,0,0,d,0,0);draw(CG(ctx),r.width,r.height,PS,true)})}
+const ro=new ResizeObserver(render);ro.observe(cv);
+
+/* ---------- view ---------- */
+function extent(){let hi=-Infinity,lo=Infinity;const u=domOf();for(const s of S){if(!s.vis||dom(s)!==u)continue;const a=ppm(s,0),b=ppm(s,s.n-1);hi=Math.max(hi,a,b);lo=Math.min(lo,a,b)}return isFinite(hi)?[hi,lo]:[10,0]}
+function fit(){const[h,l]=extent();view.xL=h;view.xR=l;view.vs=1;render()}
+function clampV(){const[h,l]=extent(),sp=Math.max(view.xL-view.xR,1e-4);if(sp>h-l){view.xL=h;view.xR=l;return}if(view.xL>h){view.xL=h;view.xR=h-sp}if(view.xR<l){view.xR=l;view.xL=l+sp}}
+function zoomAt(p,f){const a=view.xL-p,b=p-view.xR;view.xL=p+a*f;view.xR=p-b*f;clampV();render()}
+
+/* ---------- pointer ---------- */
+function geomNow(){const r=cv.getBoundingClientRect();return geom(r.width,r.height)}
+function nearestMax(s,x,G){const p=G.iX(x),c=idx(s,p),w=Math.max(3,Math.abs(idx(s,G.iX(x+8))-c));let bi=-1,bv=-Infinity;for(let i=Math.max(2,Math.floor(c-w));i<=Math.min(s.n-3,Math.ceil(c+w));i++)if(s.y[i]>bv){bv=s.y[i];bi=i}return bi<0?null:refineIdx(s.y,bi)}
+function clickAt(x,y){
+ const s=A(),G=geomNow();if(!s||!s.vis)return;
+ if(mode==='peak'){
+  const hit=s.peaks.findIndex(p=>Math.abs(G.X(ppm(s,p))-x)<7);pushU();
+  if(hit>=0)s.peaks.splice(hit,1);else{const i=nearestMax(s,x,G);if(i!=null)s.peaks.push(+i.toFixed(3)),s.peaks.sort((a,b)=>a-b)}
+  refresh();
+ }else if(mode==='int'){
+  const hit=s.ints.findIndex(g=>{const a=G.X(ppm(s,g.a)),b=G.X(ppm(s,g.b));return x>=Math.min(a,b)&&x<=Math.max(a,b)});
+  if(hit>=0){pushU();s.ints.splice(hit,1);refresh()}
+ }else if(mode==='ref'){
+  const i=nearestMax(s,x,G);if(i==null)return;refPick={id:s.id,i};
+  const sv=SOLV[s.solvent],tv=sv?(s.nuc==='13C'?sv[1]:sv[0]):0;
+  $('refTxt').textContent=`Picked peak at ${ppm(s,i).toFixed(dec(s))} ppm.`;$('refVal').value=tv??0;$('refbar').style.display='flex';render();
+ }else{const t=performance.now();if(t-lastTap<320)fit();lastTap=t}
+}
+cv.addEventListener('pointerdown',e=>{
+ cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.offsetX,y:e.offsetY});
+ if(ptrs.size===2){const[a,b]=[...ptrs.values()],G=geomNow();pinch={d:Math.abs(a.x-b.x)||1,cx:(a.x+b.x)/2,c:G.iX((a.x+b.x)/2),f:((a.x+b.x)/2-G.L.l)/G.pw,sp:view.xL-view.xR};drag=null;return}
+ drag={x0:e.offsetX,y0:e.offsetY,x:e.offsetX,xL:view.xL,xR:view.xR,moved:false};
+});
+cv.addEventListener('pointermove',e=>{
+ const G=geomNow(),s=A();
+ if(s){const p=G.iX(e.offsetX);$('stPos').innerHTML=s.unit==='Hz'?`ν <b>${p.toFixed(2)}</b> Hz`:`δ <b>${p.toFixed(dec(s))}</b> ppm · <b>${(p*s.sf).toFixed(1)}</b> Hz`}
+ if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,{x:e.offsetX,y:e.offsetY});
+ if(pinch&&ptrs.size===2){const[a,b]=[...ptrs.values()],d=Math.abs(a.x-b.x)||1,sp=pinch.sp*pinch.d/d;view.xL=pinch.c+pinch.f*sp;view.xR=view.xL-sp;clampV();render();return}
+ if(!drag)return;drag.x=e.offsetX;if(Math.abs(drag.x-drag.x0)>5)drag.moved=true;
+ if(mode==='pan'&&drag.moved){const d=(drag.x-drag.x0)/G.pw*(drag.xL-drag.xR);view.xL=drag.xL+d;view.xR=drag.xR+d;clampV()}
+ render();
+});
+function up(e){
+ ptrs.delete(e.pointerId);if(pinch){if(ptrs.size<2)pinch=null;drag=null;return}
+ if(!drag)return;const d=drag;drag=null;const G=geomNow();
+ if(!d.moved){clickAt(d.x0,d.y0);render();return}
+ const p1=G.iX(d.x0),p2=G.iX(d.x);
+ if(mode==='zoom'&&Math.abs(d.x-d.x0)>6){view.xL=Math.max(p1,p2);view.xR=Math.min(p1,p2);clampV()}
+ else if(mode==='int'&&A()){const s=A(),a=idx(s,p1),b=idx(s,p2);pushU();s.ints.push({a:Math.max(0,Math.min(a,b)),b:Math.min(s.n-1,Math.max(a,b))});s.ints.sort((u,v)=>u.a-v.a);if(!s.scale)s.scale=area(s,s.ints[0])||null;refresh();return}
+ render();
+}
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('pointerleave',()=>{$('stPos').textContent='δ —'});
+cv.addEventListener('dblclick',fit);
+cv.addEventListener('wheel',e=>{e.preventDefault();const G=geomNow();if(e.shiftKey){view.vs*=e.deltaY<0?1.15:1/1.15;render()}else zoomAt(G.iX(e.offsetX),e.deltaY<0?1/1.25:1.25)},{passive:false});
+
+/* ---------- toolbar ---------- */
+const HINT={zoom:'Drag to zoom into a region · double-tap to fit · scroll wheel zooms, Shift+wheel scales height',pan:'Drag to move along the ppm axis',peak:'Tap a peak to add it · tap a label’s peak again to remove',int:'Drag across a signal to integrate · tap a region to remove it',ref:'Tap a peak, then type its true shift'};
+function setMode(m){mode=m;document.querySelectorAll('#modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===m));$('stHint').textContent=HINT[m]}
+$('modes').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setMode(b.dataset.m)});
+$('bUndo').onclick=undo;$('bFit').onclick=fit;
+$('bOut').onclick=()=>zoomAt((view.xL+view.xR)/2,2);
+$('bVu').onclick=()=>{view.vs*=1.5;render()};$('bVd').onclick=()=>{view.vs/=1.5;render()};
+$('bOpen').onclick=()=>$('fin').click();
+addEventListener('keydown',e=>{if(e.target.closest('input,select,textarea'))return;if((e.ctrlKey||e.metaKey)&&e.key==='z'){e.preventDefault();undo()}else if(e.key==='f')fit()});
+$('refOk').onclick=()=>{const s=S.find(x=>x.id===refPick?.id),v=parseFloat($('refVal').value);if(s&&isFinite(v)){pushU(s);s.shift+=v-ppm(s,refPick.i);view.xL+=0;}refPick=null;$('refbar').style.display='none';refresh()};
+$('refNo').onclick=()=>{refPick=null;$('refbar').style.display='none';render()};
+
+/* ---------- panels ---------- */
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;tab=b.dataset.t;document.querySelectorAll('#tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='p-'+tab))});
+function pSpectra(){
+ const s=A();
+ return`<div class="cols"><div><h3>Your spectra</h3>
+ <div class="row"><button class="pri" data-a="open">Open files</button><button data-a="folder">Open folder</button><button data-a="example">Load example</button></div>
+ <p class="hint">Drop files anywhere on the page: Bruker experiment folders or .zip (raw fid or processed 1r/1i), JCAMP-DX (.jdx, .dx), CSV or TXT with ppm and intensity columns, or a saved Let’s Go NMR .json project.</p>
+ <ul class="sp">${S.map((x,k)=>`<li class="${k===act?'on':''}"><span class="dot" style="background:${x.color}"></span><span class="nm" data-a="sel" data-k="${k}">${esc(x.name)}<small>${esc(x.nuc)} · ${x.sf.toFixed(1)} MHz · ${esc(x.solvent)} · ${x.n.toLocaleString()} pts</small></span><button data-a="vis" data-k="${k}" aria-label="${x.vis?'Hide':'Show'} spectrum">${x.vis?'Hide':'Show'}</button><button data-a="del" data-k="${k}" aria-label="Remove spectrum">✕</button></li>`).join('')||'<li><span class="nm">No spectra yet.</span></li>'}</ul>
+ <p class="hint">Spectra of the same nucleus as the active one are drawn together. Lab-frame simulations in Hz are drawn on their own.</p><div class="row"><span class="hint">Several spectra:</span><button data-a="stack" aria-pressed="${!stacked}" data-v="0">Overlay</button><button data-a="stack" aria-pressed="${stacked}" data-v="1">Stacked</button></div></div>
+ ${s?`<div><h3>Active spectrum</h3><div class="fg">
+ <label class="f">Name<input id="sName" value="${esc(s.name)}"></label>
+ <label class="f">Nucleus<select id="sNuc">${['1H','13C','19F','31P','15N','11B','29Si'].map(n=>`<option${n===s.nuc?' selected':''}>${n}</option>`).join('')}</select></label>
+ <label class="f">Frequency (MHz)<input id="sSf" type="number" step="0.01" inputmode="decimal" value="${+s.sf.toFixed(3)}"></label>
+ <label class="f">Solvent<input id="sSolv" list="solvs" value="${esc(s.solvent)}"></label></div>
+ <p class="hint">Frequency sets the Hz scale and J values. The nucleus decides the report format.</p></div>`:''}</div>`;
+}
+function pProc(){
+ const s=A();if(!s)return'<p class="hint">Open a spectrum first.</p>';
+ const sv=SOLV[s.solvent],tv=sv?(s.nuc==='13C'?sv[1]:sv[0]):null;
+ return`<div class="cols"><div><h3>Phase</h3>${s.re?`
+ <div class="ph"><label for="ph0">Zero order</label><input type="range" id="ph0" min="-180" max="180" step="0.5" value="${s.ph0}"><input type="number" id="ph0n" step="0.5" value="${s.ph0}" aria-label="Zero order phase in degrees"></div>
+ <div class="ph"><label for="ph1">First order</label><input type="range" id="ph1" min="-720" max="720" step="1" value="${s.ph1}"><input type="number" id="ph1n" step="1" value="${s.ph1}" aria-label="First order phase in degrees"></div>
+ <div class="row"><button class="pri" data-a="aph">Auto phase</button><button data-a="ph00">Reset to 0°</button></div>`:`<p class="hint">This spectrum has no imaginary part, so it can’t be rephased. Open the Bruker fid, or a 1r with its 1i, to phase.</p>`}
+ <h3 style="margin-top:18px">Baseline</h3>
+ <div class="row"><label class="f">Polynomial order<select id="blo"><option value="-1">Off</option>${[0,1,2,3,4,5].map(o=>`<option value="${o}"${o===s.bl?' selected':''}>${o}</option>`).join('')}</select></label></div>
+ <p class="hint">Fits a polynomial to signal-free regions and subtracts it. Order 1–3 suits most spectra.</p></div>
+ <div><h3>Reference</h3>
+ <p class="hint">Choose the Reference tool, tap a peak, then type its true shift. Or use a shortcut:</p>
+ <div class="row">${tv!=null?`<button class="pri" data-a="aref" data-v="${tv}">Solvent ${esc(s.solvent)} → ${tv}</button>`:''}<button data-a="aref" data-v="0">TMS → 0</button><button data-a="ref0">Undo referencing</button></div>
+ <div class="row"><label class="f">Shift whole axis by (ppm)<input id="shBy" type="number" step="0.001" inputmode="decimal" value="0"></label><button data-a="shby">Apply</button></div>
+ <p class="hint">Current offset: ${s.shift>=0?'+':''}${s.shift.toFixed(4)} ppm.</p></div></div>`;
+}
+function pPeaks(){
+ const s=A();if(!s)return'<p class="hint">Open a spectrum first.</p>';
+ const ps=s.peaks.map((p,k)=>({k,d:ppm(s,p),h:s.y[Math.round(p)]})).sort((a,b)=>b.d-a.d);
+ const ig=s.ints.map((g,k)=>({k,hi:Math.max(ppm(s,g.a),ppm(s,g.b)),lo:Math.min(ppm(s,g.a),ppm(s,g.b)),v:normInt(s,g)})).sort((a,b)=>b.hi-a.hi);
+ return`<div class="cols"><div><h3>Peaks <span class="hint">(${ps.length})</span></h3>
+ <div class="ph"><label for="thr">Threshold</label><input type="range" id="thr" min="1" max="50" value="${thr}"><span id="thrv">${thr}%</span></div>
+ <div class="row"><button class="pri" data-a="pick">Pick peaks in view</button><button data-a="clrp">Clear all</button></div>
+ <div class="tb"><table><thead><tr><th>${s.unit==='Hz'?'ν (Hz)':'δ (ppm)'}</th><th>${s.unit==='Hz'?'':'Hz'}</th><th>Height</th><th></th></tr></thead><tbody>${ps.map(p=>`<tr><td>${p.d.toFixed(dec(s))}</td><td>${s.unit==='Hz'?'':(p.d*s.sf).toFixed(1)}</td><td>${(p.h/s.ymax*100).toFixed(1)}%</td><td><button data-a="dp" data-k="${p.k}" aria-label="Delete peak">✕</button></td></tr>`).join('')}</tbody></table></div></div>
+ <div><h3>Integrals <span class="hint">(${ig.length})</span></h3>
+ <div class="row"><button class="pri" data-a="aint">Auto-integrate</button><button data-a="clri">Clear all</button></div>
+ <p class="hint">Type a value in any row to set it (for example 3 for a CH₃); all others scale to match.</p>
+ <div class="tb"><table><thead><tr><th>Range (ppm)</th><th>Value</th><th></th></tr></thead><tbody>${ig.map(g=>`<tr><td>${g.hi.toFixed(2)} – ${g.lo.toFixed(2)}</td><td><input type="number" step="0.01" inputmode="decimal" data-ik="${g.k}" value="${g.v.toFixed(2)}" aria-label="Integral value"></td><td><button data-a="di" data-k="${g.k}" aria-label="Delete integral">✕</button></td></tr>`).join('')}</tbody></table></div></div></div>`;
+}
+function pReport(){
+ const s=A();if(!s)return'<p class="hint">Open a spectrum first.</p>';
+ const ms=s.nuc==='1H'?multiplets(s):[];
+ return`<div class="cols"><div><h3>Characterization line</h3><div id="si">${esc(siText(s))}</div>
+ <div class="row"><button class="pri" data-a="copysi">Copy text</button></div>
+ <p class="hint">${s.nuc==='1H'?'Built from your integrals and the peaks inside them. Multiplets that aren’t clean first-order patterns are reported as m with their range.':'Built from the picked peaks, highest shift first.'} Check it against the spectrum before you submit.</p>
+ ${ms.length?`<div class="scroll"><table><thead><tr><th>δ</th><th>Mult.</th><th>J (Hz)</th><th>nH</th></tr></thead><tbody>${ms.map(m=>`<tr><td>${m.t==='m'&&m.hi-m.lo>.005?m.hi.toFixed(2)+' – '+m.lo.toFixed(2):m.c.toFixed(2)}</td><td>${m.t}</td><td>${m.J.map(v=>v.toFixed(1)).join(', ')||'—'}</td><td>${m.nH.toFixed(2)}</td></tr>`).join('')}</tbody></table></div>`:''}</div>
+ <div><h3>Export</h3>
+ <div class="row"><button data-a="svg">Figure (SVG)</button><button data-a="png">Figure (PNG)</button></div>
+ <div class="row"><button data-a="pcsv">Peak list (CSV)</button><button data-a="icsv">Integrals (CSV)</button></div>
+ <div class="row"><button class="pri" data-a="proj">Save project (.json)</button></div>
+ <p class="hint">Figures are drawn black on white at publication size from the current view. A saved project reopens here with peaks, integrals, phase and referencing intact.</p></div></div>`;
+}
+function pPoly(){
+ const s=A();if(!s)return'<p class="hint">Open a spectrum first.</p>';
+ const ig=s.ints.map((g,k)=>({k,c:(ppm(s,g.a)+ppm(s,g.b))/2,v:normInt(s,g)}));
+ const opt=sel=>ig.map(g=>`<option value="${g.k}"${g.k===sel?' selected':''}>δ ${g.c.toFixed(2)} (${g.v.toFixed(2)})</option>`).join('');
+ const e=s.ints[poly.e],r=s.ints[poly.r];let res='';
+ if(e&&r&&poly.e!==poly.r){const Ie=area(s,e),Ir=area(s,r),dp=(Ir/poly.nhR)/(Ie/poly.nhE),mn=dp*poly.mR+poly.mE;res=`<div class="big"><div>Degree of polymerization<b>${dp.toFixed(1)}</b></div><div>Mn (g/mol)<b>${Math.round(mn).toLocaleString()}</b></div></div>`}
+ return`<h3>End-group analysis</h3>
+ <p class="hint">Integrate an end-group signal and a repeat-unit signal, then choose them here. Defaults are set for methoxy-PEG.</p>
+ ${ig.length<2?'<p class="hint">You need at least two integrals.</p>':`<div class="fg">
+ <label class="f">End-group signal<select id="pe">${opt(poly.e)}</select></label>
+ <label class="f">Protons per chain end<input id="pnhE" type="number" step="1" value="${poly.nhE}"></label>
+ <label class="f">Repeat-unit signal<select id="pr">${opt(poly.r)}</select></label>
+ <label class="f">Protons per repeat unit<input id="pnhR" type="number" step="1" value="${poly.nhR}"></label>
+ <label class="f">Repeat unit mass (g/mol)<input id="pmR" type="number" step="0.01" value="${poly.mR}"></label>
+ <label class="f">End groups mass (g/mol)<input id="pmE" type="number" step="0.01" value="${poly.mE}"></label></div>${res}
+ <p class="hint">DPn = (I<sub>repeat</sub> / H<sub>repeat</sub>) ÷ (I<sub>end</sub> / H<sub>end</sub>); Mn = DPn × M<sub>repeat</sub> + M<sub>end groups</sub>.</p>`}`;
+}
+function refresh(){
+ $('p-spectra').innerHTML=pSpectra();$('p-proc').innerHTML=pProc();$('p-peaks').innerHTML=pPeaks();$('p-report').innerHTML=pReport();$('p-poly').innerHTML=pPoly();$('p-sim').innerHTML=pSim();
+ render();snap();
+}
+document.querySelectorAll('.pane').forEach(p=>{
+ p.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;if(!simAct(b.dataset.a,b))act_(b.dataset.a,b)});
+ p.addEventListener('change',e=>{if(!simChg(e.target))chg(e.target)});
+ p.addEventListener('input',e=>inp(e.target));
+});
+function act_(a,b){
+ const s=A(),k=+b.dataset.k;
+ if(a==='open')return $('fin').click();
+ if(a==='folder')return $('din').click();
+ if(a==='example'){example();return}
+ if(a==='sel'){act=k;U=U;refresh();return}
+ if(a==='vis'){S[k].vis=!S[k].vis;refresh();return}
+ if(a==='del'){S.splice(k,1);if(act>=S.length)act=S.length-1;if(act<0)act=S.length?0:-1;refresh();return}
+ if(a==='stack'){stacked=b.dataset.v==='1';refresh();return}
+ if(!s)return;
+ if(a==='aph'){pushU();autoPhase(s);recompute(s);refresh();return}
+ if(a==='ph00'){pushU();s.ph0=0;s.ph1=0;recompute(s);refresh();return}
+ if(a==='aref'){const tv=+b.dataset.v,c=idx(s,tv),w=Math.abs(.08/s.dx);let bi=-1,bv=-Infinity;for(let i=Math.max(2,Math.floor(c-w));i<=Math.min(s.n-3,Math.ceil(c+w));i++)if(s.y[i]>bv){bv=s.y[i];bi=i}if(bi<0)return toast('No peak found near '+tv+' ppm');pushU();s.shift+=tv-ppm(s,refineIdx(s.y,bi));refresh();toast('Referenced to '+tv+' ppm');return}
+ if(a==='ref0'){pushU();s.shift=0;refresh();return}
+ if(a==='shby'){const v=parseFloat($('shBy').value);if(isFinite(v)&&v){pushU();s.shift+=v;view.xL+=v;view.xR+=v;refresh()}return}
+ if(a==='pick'){pushU();pickPeaks(s,thr/100);refresh();toast(`${s.peaks.length} peaks`);return}
+ if(a==='clrp'){pushU();s.peaks=[];refresh();return}
+ if(a==='dp'){pushU();s.peaks.splice(k,1);refresh();return}
+ if(a==='aint'){if(!s.peaks.length)pickPeaks(s,thr/100);pushU();autoInt(s);refresh();return}
+ if(a==='clri'){pushU();s.ints=[];s.scale=null;refresh();return}
+ if(a==='di'){pushU();s.ints.splice(k,1);if(!s.ints.length)s.scale=null;refresh();return}
+ if(a==='copysi')return copy(siText(s),'Characterization line copied');
+ if(a==='svg')return save(fname(s)+'.svg',figSVG(),'image/svg+xml');
+ if(a==='png')return figPNG(fname(s));
+ if(a==='pcsv')return save(fname(s)+'-peaks.csv','ppm,Hz,height\n'+s.peaks.map(p=>ppm(s,p)).sort((x,y)=>y-x).map(d=>`${d.toFixed(4)},${(d*s.sf).toFixed(2)},${s.y[Math.round(idx(s,d))].toExponential(4)}`).join('\n'));
+ if(a==='icsv')return save(fname(s)+'-integrals.csv','from_ppm,to_ppm,value,area\n'+s.ints.map(g=>{const x=ppm(s,g.a),y=ppm(s,g.b);return`${Math.max(x,y).toFixed(4)},${Math.min(x,y).toFixed(4)},${normInt(s,g).toFixed(4)},${area(s,g).toExponential(5)}`}).join('\n'));
+ if(a==='proj')return save('lets-go-nmr-project.json',JSON.stringify(project(false)));
+}
+function chg(t){
+ const s=A();if(!s)return;
+ if(t.id==='sName'){s.name=t.value||'Spectrum';refresh()}
+ else if(t.id==='sNuc'){s.nuc=t.value;refresh()}
+ else if(t.id==='sSf'){const v=parseFloat(t.value);if(v>0){s.sf=v;refresh()}}
+ else if(t.id==='sSolv'){s.solvent=t.value.trim()||'CDCl3';refresh()}
+ else if(t.id==='blo'){pushU();s.bl=+t.value;recompute(s);refresh()}
+ else if(t.id==='ph0'||t.id==='ph1'){s._phU=0;refresh()}
+ else if(t.id==='ph0n'||t.id==='ph1n'){const v=parseFloat(t.value);if(isFinite(v)){pushU();s[t.id.slice(0,3)]=v;recompute(s);refresh()}}
+ else if(t.dataset.ik){const v=parseFloat(t.value),g=s.ints[+t.dataset.ik];if(g&&v>0){pushU();s.scale=area(s,g)/v;refresh()}}
+ else if(['pe','pr'].includes(t.id)){poly[t.id.slice(1)]=+t.value;$('p-poly').innerHTML=pPoly()}
+ else if(['pnhE','pnhR','pmR','pmE'].includes(t.id)){const v=parseFloat(t.value);if(v>0){poly[t.id.slice(1)]=v;$('p-poly').innerHTML=pPoly()}}
+}
+function inp(t){
+ const s=A();if(!s)return;
+ if(t.id==='ph0'||t.id==='ph1'){if(!s._phU){pushU();s._phU=1}s[t.id]=+t.value;$(t.id+'n').value=t.value;recompute(s);render()}
+ else if(t.id==='thr'){thr=+t.value;$('thrv').textContent=thr+'%'}
+}
+
+/* ---------- export ---------- */
+const fname=s=>(s.name||'spectrum').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-').slice(0,60)||'spectrum';
+function figSVG(){const W=1200,H=640,g=SG(W,H);draw(g,W,H,PP,false);return g.out()}
+function figPNG(n){const W=1200,H=640,c=document.createElement('canvas');c.width=W*2;c.height=H*2;const x=c.getContext('2d');x.scale(2,2);draw(CG(x),W,H,PP,false);c.toBlob(b=>save(n+'.png',b,'image/png',c.toDataURL('image/png')),'image/png')}
+let dl=null;try{window.claude?.use?.('downloads').then(d=>{dl=d}).catch(()=>{})}catch(e){}
+async function save(name,data,type,url){
+ if(dl){try{await dl.save({filename:name,data});toast('Saved '+name);return}catch(e){if(e&&e.code==='declined')return;}}
+ if(!window.claude){try{const u=url&&!(data instanceof Blob)?url:URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type:type||'text/plain'})),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);toast('Saved '+name);return}catch(e){}}
+ if(typeof data==='string'){copy(data,'Downloads aren’t available here, so the file contents were copied instead')}
+ else if(url){$('dlgT').textContent='Downloads aren’t available here. Press and hold (or right-click) the image to save it.';$('dlgI').src=url;$('dlg').showModal()}
+}
+$('dlgX').onclick=()=>$('dlg').close();
+async function copy(t,msg){try{await navigator.clipboard.writeText(t);toast(msg)}catch(e){toast('Copy was blocked. Select the text and copy it manually.')}}
+let tt=0;function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',2600)}
+
+/* ---------- project ---------- */
+const arr=a=>a?Array.from(a,v=>+v.toPrecision(7)):null;
+function project(){return{app:'lets-go-nmr',v:1,act,stacked,view,poly,spectra:S.map(s=>({id:s.id,name:s.name,nuc:s.nuc,sf:s.sf,solvent:s.solvent,x0:s.x0,dx:s.dx,shift:s.shift,y0:arr(s.y0),re:arr(s.re),im:arr(s.im),ph0:s.ph0,ph1:s.ph1,bl:s.bl,peaks:s.peaks,ints:s.ints,scale:s.scale,color:s.color,vis:s.vis,unit:s.unit,sticks:s.sticks,sim:s.sim})),sim:simState()}}
+function loadProject(p,replace){
+ if(!p||!Array.isArray(p.spectra))throw new Error('Not a Let’s Go NMR project');
+ const add=p.spectra.map(o=>mk({...o,y0:o.y0&&Float64Array.from(o.y0),re:o.re&&Float64Array.from(o.re),im:o.im&&Float64Array.from(o.im)}));
+ if(replace){S=add;act=Math.min(p.act??0,S.length-1);stacked=!!p.stacked;if(p.view)view={...p.view};if(p.poly)poly={...poly,...p.poly};if(p.sim)simLoad(p.sim)}else{S.push(...add);act=S.length-1;fit()}
+}
+function snap(){try{window.claude?.hot?.snapshot(()=>{const n=S.reduce((a,s)=>a+s.n*(s.re?2:1),0);return n<=80000?{p:project()}:{}})}catch(e){}}
+
+/* ---------- file reading ---------- */
+const td=new TextDecoder('latin1');
+const txt=async f=>td.decode(await f.arrayBuffer());
+function jpar(t){const o={};for(const m of t.matchAll(/^##\$?([^=\n]+)=[ \t]*(.*)$/gm))o[m[1].trim().toUpperCase()]=m[2].trim().replace(/^<(.*)>$/,'$1');return o}
+function readNum(buf,big,dt,scale){const dv=new DataView(buf),le=!big;if(+dt===2){const n=buf.byteLength>>3,a=new Float64Array(n);for(let i=0;i<n;i++)a[i]=dv.getFloat64(i*8,le);return a}const n=buf.byteLength>>2,a=new Float64Array(n);for(let i=0;i<n;i++)a[i]=dv.getInt32(i*4,le)*scale;return a}
+function fft(re,im){
+ const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+ for(let len=2;len<=n;len<<=1){const h=len>>1,ang=-2*Math.PI/len,cs=new Float64Array(h),sn=new Float64Array(h);for(let k=0;k<h;k++){cs[k]=Math.cos(ang*k);sn[k]=Math.sin(ang*k)}
+  for(let i=0;i<n;i+=len)for(let k=0;k<h;k++){const a=i+k,b=a+h,tr=re[b]*cs[k]-im[b]*sn[k],ti=re[b]*sn[k]+im[b]*cs[k];re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti}}
+}
+async function bruker(vfs,dir){
+ const get=p=>vfs.get(dir+p),Aq=jpar(await txt(get('acqus')));
+ const nuc=(Aq.NUC1||'1H').replace(/[<>]/g,''),solv=Aq.SOLVENT||'CDCl3';
+ const pd=[...vfs.keys()].filter(p=>p.startsWith(dir+'pdata/')&&/pdata\/\d+\/1r$/.test(p)).sort((a,b)=>parseInt(a.slice(dir.length+6))-parseInt(b.slice(dir.length+6)));
+ const nm=(dir.replace(/\/$/,'')||'Bruker').split('/').slice(-2).join('/');
+ if(pd.length){
+  const pdir=pd[0].slice(0,-2);return brukerProc(vfs,pdir,{nuc,solv,name:nm,Aq});
+ }
+ if(!get('fid'))throw new Error('no fid or processed 1r found');
+ const raw=readNum(await get('fid').arrayBuffer(),+Aq.BYTORDA===1,Aq.DTYPA,1);
+ const tdp=+Aq.TD||raw.length,n=Math.min(raw.length,tdp)>>1;if(n<16)throw new Error('fid is empty');
+ const g=+Aq.GRPDLY>0?Math.floor(+Aq.GRPDLY):0,sw=+Aq.SW_H,sfo=+Aq.SFO1,bf=+Aq.BF1||sfo;
+ let N=1;while(N<n*2)N<<=1;N=Math.min(N,131072);while(N<n)N<<=1;
+ const re=new Float64Array(N),im=new Float64Array(N),lb=nuc==='1H'?.3:1;
+ for(let i=0;i<n-g;i++){const j=i+g,w=Math.exp(-Math.PI*lb*i/sw);re[i]=raw[2*j]*w;im[i]=raw[2*j+1]*w}
+ re[0]*=.5;im[0]*=.5;
+ fft(re,im);
+ const R=new Float64Array(N),I=new Float64Array(N),h=N>>1;
+ for(let j=0;j<N;j++){const k=(N-1-j+h)%N;R[j]=re[k];I[j]=im[k]}
+ let sf=bf;const pr=vfs.get(dir+'pdata/1/procs');if(pr){const P=jpar(await txt(pr));if(+P.SF>0)sf=+P.SF}
+ const car=(sfo-sf)/sf*1e6,swp=sw/sf;
+ const s=mk({name:nm+' (fid)',nuc,sf:sfo,solvent:solv,x0:car+(h-1)*swp/N,dx:-swp/N,re:R,im:I});
+ autoPhase(s);recompute(s);return s;
+}
+async function brukerProc(vfs,pdir,meta){
+ const P=jpar(await txt(vfs.get(pdir+'procs')));
+ const sc=Math.pow(2,+P.NC_PROC||0),big=+P.BYTORDP===1;
+ const r=readNum(await vfs.get(pdir+'1r').arrayBuffer(),big,P.DTYPP,sc);
+ const iF=vfs.get(pdir+'1i'),i=iF?readNum(await iF.arrayBuffer(),big,P.DTYPP,sc):null;
+ const sf=+P.SF||400,si=r.length,off=+P.OFFSET,swp=(+P.SW_P)/sf;
+ let title='';const tf=vfs.get(pdir+'title');if(tf)title=(await txt(tf)).split(/\r?\n/).find(l=>l.trim())||'';
+ const o={name:(title.trim()||meta?.name||'Bruker').slice(0,80),nuc:meta?.nuc||'1H',sf:meta?.Aq?.SFO1?+meta.Aq.SFO1:sf,solvent:meta?.solv||'CDCl3',x0:off,dx:-swp/si};
+ if(i&&i.length===si){o.re=r;o.im=i}else o.y0=r;
+ return mk(o);
+}
+function asdf(lines){
+ const SQZ={'@':0,A:1,B:2,C:3,D:4,E:5,F:6,G:7,H:8,I:9,a:-1,b:-2,c:-3,d:-4,e:-5,f:-6,g:-7,h:-8,i:-9};
+ const DIF={'%':0,J:1,K:2,L:3,M:4,N:5,O:6,P:7,Q:8,R:9,j:-1,k:-2,l:-3,m:-4,n:-5,o:-6,p:-7,q:-8,r:-9};
+ const DUP={S:1,T:2,U:3,V:4,W:5,X:6,Y:7,Z:8,s:9};
+ const ys=[];let prevDif=false;
+ for(const raw of lines){
+  const l=raw.split('$$')[0];if(!l.trim())continue;
+  const tk=[];let i=0;
+  while(i<l.length){
+   const c=l[i];
+   if(c===' '||c===','||c===';'||c==='\t'){i++;continue}
+   if(/[0-9.+\-]/.test(c)){let j=i+1;while(j<l.length&&/[0-9.]/.test(l[j]))j++;if((l[j]==='E'||l[j]==='e')&&/[+\-]/.test(l[j+1]||'')){j+=2;while(j<l.length&&/[0-9]/.test(l[j]))j++}tk.push({t:'v',v:parseFloat(l.slice(i,j))});i=j;continue}
+   if(c==='?'){tk.push({t:'v',v:NaN});i++;continue}
+   let j=i+1;while(j<l.length&&/[0-9.]/.test(l[j]))j++;const ds=l.slice(i+1,j);
+   if(c in SQZ){const v=parseFloat(Math.abs(SQZ[c])+ds);tk.push({t:'v',v:SQZ[c]<0||(c==='@'?false:c===c.toLowerCase())?-v:v})}
+   else if(c in DIF){const v=parseFloat(Math.abs(DIF[c])+ds);tk.push({t:'d',v:DIF[c]<0||(c!=='%'&&c===c.toLowerCase())?-v:v})}
+   else if(c in DUP){tk.push({t:'u',n:parseInt(DUP[c]+ds)})}
+   i=j;
+  }
+  if(tk.length<2)continue;
+  const vals=[];let last=null,lastD=0;
+  for(let k=1;k<tk.length;k++){const o=tk[k];
+   if(o.t==='v'){vals.push(o.v);last='v'}
+   else if(o.t==='d'){const pv=vals.length?vals[vals.length-1]:ys[ys.length-1];vals.push(pv+o.v);lastD=o.v;last='d'}
+   else{for(let r=1;r<o.n;r++){const pv=vals[vals.length-1];vals.push(last==='d'?pv+lastD:pv)}}
+  }
+  if(prevDif&&vals.length)vals.shift();
+  ys.push(...vals);prevDif=last==='d';
+ }
+ return ys;
+}
+function fromXY(xs,ys,meta){
+ const pr=xs.map((x,i)=>[x,ys[i]]).filter(p=>isFinite(p[0])&&isFinite(p[1])).sort((a,b)=>b[0]-a[0]);
+ const n=pr.length;if(n<8)throw new Error('too few points');
+ const x0=pr[0][0],x1=pr[n-1][0],dx=(x1-x0)/(n-1);let uni=true;
+ for(let i=0;i<n;i+=Math.max(1,n>>6))if(Math.abs(pr[i][0]-(x0+i*dx))>.3*Math.abs(dx)){uni=false;break}
+ const y=new Float64Array(n);
+ if(uni)pr.forEach((p,i)=>y[i]=p[1]);else{let j=0;for(let i=0;i<n;i++){const x=x0+i*dx;while(j<n-2&&pr[j+1][0]>x)j++;const[a,b]=[pr[j],pr[j+1]],t=(a[0]-x)/((a[0]-b[0])||1);y[i]=a[1]+(b[1]-a[1])*t}}
+ return mk({...meta,x0,dx,y0:y});
+}
+function jcamp(text,name){
+ const H={},blocks=[];let cur=null;
+ for(const l of text.split(/\r?\n/)){
+  const m=l.match(/^##\s*([^=]+)=\s*(.*)$/);
+  if(m){const k=m[1].replace(/[\s_\-\/]/g,'').toUpperCase(),v=m[2].trim();cur=null;
+   if(['XYDATA','DATATABLE','PEAKTABLE','XYPOINTS'].includes(k)){cur={k,form:v.toUpperCase(),lines:[]};blocks.push(cur)}else if(!(k in H)||k==='PAGE')H[k]=v;continue}
+  if(cur)cur.lines.push(l);
+ }
+ const sfv=parseFloat(H['.OBSERVEFREQUENCY'])||400,nuc=(H['.OBSERVENUCLEUS']||'1H').replace(/[\^\s]/g,'')||'1H';
+ const meta={name:(H.TITLE||name).slice(0,80),nuc,sf:sfv,solvent:(H['.SOLVENTNAME']||'CDCl3').replace(/[<>]/g,'')};
+ const toPpm=(x,u)=>/HZ/i.test(u||'')?x/sfv:x;
+ const nt=blocks.filter(b=>b.k==='DATATABLE');
+ if(nt.length){
+  const L=k=>(H[k]||'').split(',').map(v=>v.trim()),sym=L('SYMBOL').map(v=>v.toUpperCase()),fac=L('FACTOR').map(Number),first=L('FIRST').map(Number),last=L('LAST').map(Number),un=L('UNITS');
+  const col=c=>{const i=sym.indexOf(c);return i<0?null:i};
+  const pick=c=>nt.find(b=>b.form.includes('('+c+'..'+c+')'));
+  const rb=pick('R')||nt[0],ib=pick('I'),ri=col('R')??1,ii=col('I')??2,xi=col('X')??0;
+  const r=asdf(rb.lines).map(v=>v*(fac[ri]||1)),im=ib?asdf(ib.lines).map(v=>v*(fac[ii]||1)):null;
+  const n=r.length,xa=toPpm(first[xi],un[xi]),xb=toPpm(last[xi],un[xi]);
+  const o={...meta,x0:xa,dx:(xb-xa)/(n-1)};
+  if(im&&im.length===n){o.re=Float64Array.from(r);o.im=Float64Array.from(im)}else o.y0=Float64Array.from(r);
+  if(o.dx>0){const f=a=>a&&Float64Array.from(a).reverse();o.x0=xb;o.dx=-o.dx;o.y0=f(o.y0);o.re=f(o.re);o.im=f(o.im)}
+  return mk(o);
+ }
+ const xy=blocks.find(b=>b.k==='XYDATA'&&/X\+\+/.test(b.form));
+ if(xy){
+  const ys=asdf(xy.lines).map(v=>v*(parseFloat(H.YFACTOR)||1)),n=ys.length;if(n<8)throw new Error('no data points');
+  const xa=toPpm(parseFloat(H.FIRSTX),H.XUNITS),xb=toPpm(parseFloat(H.LASTX),H.XUNITS);
+  let y=Float64Array.from(ys),x0=xa,dx=(xb-xa)/(n-1);if(dx>0){y.reverse();x0=xb;dx=-dx}
+  return mk({...meta,x0,dx,y0:y});
+ }
+ const pt=blocks.find(b=>b.k==='XYPOINTS'||b.k==='PEAKTABLE');
+ if(pt){const nums=pt.lines.join(' ').split(/[\s,;]+/).map(Number).filter(v=>isFinite(v));const xs=[],ys=[];for(let i=0;i+1<nums.length;i+=2){xs.push(toPpm(nums[i]*(parseFloat(H.XFACTOR)||1),H.XUNITS));ys.push(nums[i+1]*(parseFloat(H.YFACTOR)||1))}return fromXY(xs,ys,meta)}
+ throw new Error('no supported data block');
+}
+function csv(text,name){const xs=[],ys=[];for(const l of text.split(/\r?\n/)){const p=l.trim().split(/[,;\t ]+/);if(p.length<2)continue;const a=parseFloat(p[0]),b=parseFloat(p[1]);if(isFinite(a)&&isFinite(b)){xs.push(a);ys.push(b)}}return fromXY(xs,ys,{name,nuc:'1H',sf:400,solvent:'CDCl3'})}
+async function unzip(buf){
+ const dv=new DataView(buf),u8=new Uint8Array(buf);let e=-1;
+ for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-65558);i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break}
+ if(e<0)throw new Error('not a zip file');
+ const n=dv.getUint16(e+10,true),out=[];let p=dv.getUint32(e+16,true);
+ for(let k=0;k<n;k++){
+  if(dv.getUint32(p,true)!==0x02014b50)throw new Error('damaged zip file');
+  const m=dv.getUint16(p+10,true),cs=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+  const name=new TextDecoder().decode(u8.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+  if(name.endsWith('/'))continue;
+  const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true),data=u8.slice(ds,ds+cs);
+  out.push({name,arrayBuffer:async()=>{if(m===0)return data.buffer;if(m===8)return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();throw new Error('unsupported compression in '+name)}});
+ }
+ return out;
+}
+async function loadVfs(vfs){
+ const errs=[],added=[];toast('Reading files…');
+ for(const[p,f]of[...vfs])if(/\.zip$/i.test(p)){vfs.delete(p);try{const base=p.replace(/\.zip$/i,'')+'/';for(const z of await unzip(await f.arrayBuffer()))vfs.set(base+z.name,z)}catch(e){errs.push(p+': '+e.message)}}
+ const keys=[...vfs.keys()],acq=keys.filter(p=>/(^|\/)acqus$/.test(p)).map(p=>p.slice(0,-5)),done=new Set();
+ for(const d of acq){try{added.push(await bruker(vfs,d))}catch(e){errs.push((d||'folder')+': '+e.message)}keys.forEach(k=>{if(k.startsWith(d))done.add(k)})}
+ for(const p of keys.filter(k=>!done.has(k)&&/(^|\/)procs$/.test(k))){const d=p.slice(0,-5);if(vfs.get(d+'1r')){try{added.push(await brukerProc(vfs,d,{name:d.replace(/\/$/,'')||'Bruker'}))}catch(e){errs.push(d+': '+e.message)}keys.forEach(k=>{if(k.startsWith(d))done.add(k)})}}
+ for(const p of keys){if(done.has(p))continue;const f=vfs.get(p),nm=p.split('/').pop(),base=nm.replace(/\.[^.]+$/,'');
+  try{
+   if(/\.(jdx|dx|jcamp|jcm)$/i.test(nm))added.push(jcamp(await txt(f),base));
+   else if(/\.(csv|tsv|txt|xy|dat)$/i.test(nm))added.push(csv(await txt(f),base));
+   else if(/\.set$/i.test(nm)){importSet(await txt(f),base);added.push(null)}
+   else if(/\.json$/i.test(nm)){const pj=JSON.parse(await txt(f));loadProject(pj,false);added.push(null)}
+   else if(/\.mnova$/i.test(nm))errs.push(nm+': MestReNova files are a closed format. Export as JCAMP-DX from Mnova and open that instead.');
+   else if(/\.jdf$/i.test(nm))errs.push(nm+': JEOL .jdf isn’t supported yet. Export as JCAMP-DX from Delta.');
+  }catch(e){errs.push(nm+': '+e.message)}}
+ const real=added.filter(Boolean);
+ if(real.length){real.forEach(s=>{s.color=COL[S.length%COL.length];S.push(s)});act=S.length-1;fit()}
+ if(!real.length&&!added.length&&!errs.length)errs.push('No spectra found in those files.');
+ refresh();
+ toast(errs.length?errs.join(' · '):`Opened ${added.length} spectr${added.length===1?'um':'a'}`);
+}
+function fromList(files){const v=new Map();for(const f of files)v.set((f.webkitRelativePath||f.name).replace(/\\/g,'/'),f);if(v.size)loadVfs(v)}
+$('fin').onchange=e=>{fromList(e.target.files);e.target.value=''};
+$('din').onchange=e=>{fromList(e.target.files);e.target.value=''};
+let dc=0;
+addEventListener('dragenter',e=>{e.preventDefault();dc++;$('drop').style.display='grid'});
+addEventListener('dragleave',e=>{dc--;if(dc<=0){dc=0;$('drop').style.display='none'}});
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',async e=>{
+ e.preventDefault();dc=0;$('drop').style.display='none';
+ const items=[...(e.dataTransfer.items||[])].map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry()).filter(Boolean);
+ if(!items.length)return fromList(e.dataTransfer.files);
+ const v=new Map();
+ const walk=async(en,path)=>{if(en.isFile){const f=await new Promise((ok,no)=>en.file(ok,no));v.set(path+en.name,f)}else if(en.isDirectory){const rd=en.createReader();let batch;do{batch=await new Promise((ok,no)=>rd.readEntries(ok,no));for(const c of batch)await walk(c,path+en.name+'/')}while(batch.length)}};
+ for(const en of items)await walk(en,'');
+ loadVfs(v);
+});
+
+/* ---------- example ---------- */
+function example(){
+ const sf=400,N=32768,x0=10.5,x1=-.5,dx=(x1-x0)/(N-1),y=new Float64Array(N);let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+ const Lz=(c,h,w)=>{const hw=w/sf/2,h2=hw*hw;for(let i=0;i<N;i++){const d=x0+i*dx-c;y[i]+=h*h2/(d*d+h2)}};
+ const J=7.13/sf;
+ [[-1.5,1],[-.5,3],[.5,3],[1.5,1]].forEach(([o,h])=>Lz(4.121+o*J,h*.25,.9));
+ Lz(2.045,3,.9);[[-1,1],[0,2],[1,1]].forEach(([o,h])=>Lz(1.259+o*J,h*.75,.9));
+ Lz(7.26,.16,.9);Lz(0,.4,.8);Lz(1.56,.05,5);
+ for(let i=0;i<N;i++)y[i]+=(rnd()-.5)*.003;
+ const s=mk({name:'Ethyl acetate in CDCl3 (sample data)',nuc:'1H',sf,solvent:'CDCl3',x0,dx,y0:y,color:COL[S.length%COL.length]});
+ S.push(s);act=S.length-1;
+ view={xL:10.5,xR:-.5,vs:1};pickPeaks(s,.04);
+ s.ints=[[4.17,4.07],[2.08,2.01],[1.31,1.21]].map(([a,b])=>({a:idx(s,a),b:idx(s,b)}));
+ s.scale=area(s,s.ints[1])/3;
+ view={xL:4.45,xR:.85,vs:1};refresh();
+}
+
+/* ---------- spin simulation (exact diagonalization) ---------- */
+const ISO={'1H':42.577478,'13C':10.708395,'15N':-4.316620,'19F':40.077570,'29Si':-8.465499,'31P':17.235140,'3He':-32.434100};
+const GH=ISO['1H'];
+function simCore(){
+ const pop=x=>{let c=0;while(x){x&=x-1;c++}return c};
+ function eig(A,n){
+  const V=A,d=new Float64Array(n),e=new Float64Array(n);
+  for(let j=0;j<n;j++)d[j]=V[n-1][j];
+  for(let i=n-1;i>0;i--){
+   let scale=0,h=0;for(let k=0;k<i;k++)scale+=Math.abs(d[k]);
+   if(scale===0){e[i]=d[i-1];for(let j=0;j<i;j++){d[j]=V[i-1][j];V[i][j]=0;V[j][i]=0}}
+   else{
+    for(let k=0;k<i;k++){d[k]/=scale;h+=d[k]*d[k]}
+    let f=d[i-1],g=Math.sqrt(h);if(f>0)g=-g;e[i]=scale*g;h-=f*g;d[i-1]=f-g;
+    for(let j=0;j<i;j++)e[j]=0;
+    for(let j=0;j<i;j++){f=d[j];V[j][i]=f;g=e[j]+V[j][j]*f;for(let k=j+1;k<=i-1;k++){g+=V[k][j]*d[k];e[k]+=V[k][j]*f}e[j]=g}
+    f=0;for(let j=0;j<i;j++){e[j]/=h;f+=e[j]*d[j]}
+    const hh=f/(h+h);for(let j=0;j<i;j++)e[j]-=hh*d[j];
+    for(let j=0;j<i;j++){f=d[j];g=e[j];for(let k=j;k<=i-1;k++)V[k][j]-=(f*e[k]+g*d[k]);d[j]=V[i-1][j];V[i][j]=0}
+   }
+   d[i]=h;
+  }
+  for(let i=0;i<n-1;i++){
+   V[n-1][i]=V[i][i];V[i][i]=1;const h=d[i+1];
+   if(h!==0){for(let k=0;k<=i;k++)d[k]=V[k][i+1]/h;for(let j=0;j<=i;j++){let g=0;for(let k=0;k<=i;k++)g+=V[k][i+1]*V[k][j];for(let k=0;k<=i;k++)V[k][j]-=g*d[k]}}
+   for(let k=0;k<=i;k++)V[k][i+1]=0;
+  }
+  for(let j=0;j<n;j++){d[j]=V[n-1][j];V[n-1][j]=0}
+  V[n-1][n-1]=1;e[0]=0;
+  const Z=Array.from({length:n},(_,a)=>{const r=new Float64Array(n);for(let k=0;k<n;k++)r[k]=V[k][a];return r});
+  for(let i=1;i<n;i++)e[i-1]=e[i];e[n-1]=0;
+  let f=0,tst1=0;const eps=Math.pow(2,-52);
+  for(let l=0;l<n;l++){
+   tst1=Math.max(tst1,Math.abs(d[l])+Math.abs(e[l]));
+   let m=l;while(m<n){if(Math.abs(e[m])<=eps*tst1)break;m++}
+   if(m>l){let it=0;
+    do{
+     let g=d[l],p=(d[l+1]-g)/(2*e[l]),r=Math.hypot(p,1);if(p<0)r=-r;
+     d[l]=e[l]/(p+r);d[l+1]=e[l]*(p+r);const dl1=d[l+1];let h=g-d[l];
+     for(let i=l+2;i<n;i++)d[i]-=h;f+=h;
+     p=d[m];let c=1,c2=c,c3=c;const el1=e[l+1];let s=0,s2=0;
+     for(let i=m-1;i>=l;i--){
+      c3=c2;c2=c;s2=s;g=c*e[i];h=c*p;r=Math.hypot(p,e[i]);e[i+1]=s*r;s=e[i]/r;c=p/r;p=c*d[i]-s*g;d[i+1]=h+s*(c*g+s*d[i]);
+      const zi=Z[i],zj=Z[i+1];for(let k=0;k<n;k++){h=zj[k];zj[k]=s*zi[k]+c*h;zi[k]=c*zi[k]-s*h}
+     }
+     p=-s*s2*c3*el1*e[l]/dl1;e[l]=s*p;d[l]=c*p;
+    }while(Math.abs(e[l])>eps*tst1&&++it<60);
+   }
+   d[l]+=f;e[l]=0;
+  }
+  return{d,Z};
+ }
+ self.onmessage=ev=>{
+  const{nu,J,g,N,id}=ev.data,t0=performance.now();
+  const blocks=Array.from({length:N+1},()=>[]);for(let s=0;s<(1<<N);s++)blocks[pop(s)].push(s);
+  const pos=new Int32Array(1<<N);blocks.forEach(b=>b.forEach((s,i)=>pos[s]=i));
+  const E=[],VV=[];
+  for(let u=0;u<=N;u++){
+   const b=blocks[u],n=b.length,M=Array.from({length:n},()=>new Float64Array(n));
+   for(let a=0;a<n;a++){const s=b[a];let dg=0;
+    for(let k=0;k<N;k++)dg+=nu[k]*((s>>k&1)?.5:-.5);
+    for(const[i,j,v]of J){const si=(s>>i&1)?.5:-.5,sj=(s>>j&1)?.5:-.5;dg+=v*si*sj;if(si!==sj)M[a][pos[s^(1<<i)^(1<<j)]]+=v/2}
+    M[a][a]+=dg}
+   const r=eig(M,n);E.push(r.d);VV.push(r.Z);
+  }
+  const out=[];
+  for(let u=0;u<N;u++){
+   const b=blocks[u],c=blocks[u+1],nb=b.length,nc=c.length,VB=VV[u],VC=VV[u+1],w=new Float64Array(nc);
+   for(let j=0;j<nb;j++){
+    w.fill(0);
+    const vb=VB[j];for(let k=0;k<nb;k++){const cf=vb[k];if(cf===0)continue;const s=b[k];for(let q=0;q<N;q++)if(!(s>>q&1))w[pos[s|(1<<q)]]+=g[q]*cf}
+    for(let a=0;a<nc;a++){let el=0;const r=VC[a];for(let k=0;k<nc;k++)el+=r[k]*w[k];const st=el*el;if(st>1e-10)out.push(E[u+1][a]-E[u][j],st)}
+   }
+  }
+  const big=blocks.reduce((m,b)=>Math.max(m,b.length),0);
+  self.postMessage({id,tr:new Float64Array(out),ms:performance.now()-t0,big});
+ };
+}
+let wk=null,wid=0;const wcb=new Map();
+function simRun(job){
+ if(!wk){wk=new Worker(URL.createObjectURL(new Blob(['('+simCore.toString()+')()'],{type:'text/javascript'})));wk.onmessage=e=>{const f=wcb.get(e.data.id);wcb.delete(e.data.id);f&&f(e.data)};wk.onerror=e=>{toast('Simulation failed: '+(e.message||'worker error'))}}
+ return new Promise(ok=>{const id=++wid;wcb.set(id,ok);wk.postMessage({...job,id})});
+}
+const MODELS=[
+ {title:'Ethyl group A₂X₃ at 60 MHz (second order)',spins:[['CH2a','1H',3.69],['CH2b','1H',3.69],['CH3a','1H',1.18],['CH3b','1H',1.18],['CH3c','1H',1.18]],J:[[0,2,7],[0,3,7],[0,4,7],[1,2,7],[1,3,7],[1,4,7]],B:[60,'MHz'],obs:'1H',fwhm:.5},
+ {title:'Strongly coupled AB quartet at 100 MHz',spins:[['HA','1H',4.00],['HB','1H',4.10]],J:[[0,1,12]],B:[100,'MHz'],obs:'1H',fwhm:.5},
+ {title:'Vinyl ABX of styrene at 400 MHz',spins:[['Hcis','1H',5.24],['Htrans','1H',5.75],['Hα','1H',6.72]],J:[[0,1,1.0],[1,2,17.6],[0,2,10.9]],B:[400,'MHz'],obs:'1H',fwhm:.5},
+ {title:'o-Dichlorobenzene AA′BB′ at 300 MHz',spins:[['H3','1H',7.37],['H4','1H',7.12],['H5','1H',7.12],['H6','1H',7.37]],J:[[0,1,8.05],[0,2,1.53],[0,3,.32],[1,2,7.45],[1,3,1.53],[2,3,8.05]],B:[300,'MHz'],obs:'1H',fwhm:.4},
+ {title:'1,1,2-Trichloroethane AX₂ at 60 MHz',spins:[['CH','1H',5.77],['CH2a','1H',3.95],['CH2b','1H',3.95]],J:[[0,1,6],[0,2,6]],B:[60,'MHz'],obs:'1H',fwhm:.4},
+ {title:'¹³C-methanol at zero field (J-spectrum)',spins:[['C','13C',50],['H1','1H',3.4],['H2','1H',3.4],['H3','1H',3.4]],J:[[0,1,140.6],[0,2,140.6],[0,3,140.6]],B:[0,'µT'],obs:'lab',fwhm:.5},
+ {title:'CF₃CH₂ (trifluoroethanol) at Earth’s field',spins:[['F1','19F',-77],['F2','19F',-77],['F3','19F',-77],['H1','1H',3.9],['H2','1H',3.9]],J:[[0,3,8.5],[0,4,8.5],[1,3,8.5],[1,4,8.5],[2,3,8.5],[2,4,8.5]],B:[50,'µT'],obs:'lab',fwhm:.3},
+ {title:'SpinSpec example: ¹H–³¹P at 0.05 mT',spins:[['H','1H',0],['P','31P',0]],J:[[0,1,11]],B:[.05,'mT'],obs:'lab',fwhm:.1},
+ {title:'¹³C-labelled ethyl at 400 MHz, ¹³C observe',spins:[['C1','13C',60.5],['Ha','1H',4.12],['Hb','1H',4.12],['C2','13C',14.2],['Hc','1H',1.26],['Hd','1H',1.26],['He','1H',1.26]],J:[[0,1,147],[0,2,147],[3,4,127],[3,5,127],[3,6,127],[0,3,38],[1,4,7.1],[1,5,7.1],[1,6,7.1],[2,4,7.1],[2,5,7.1],[2,6,7.1]],B:[400,'MHz'],obs:'13C',fwhm:2}
+];
+let sim={title:'',spins:[],J:[],B:[400,'MHz'],obs:'1H',fwhm:.5,auto:true,wa:10,wb:0,tr:null,key:'',info:'',sw:{a:0,b:100,n:6},busy:false};
+function simLoadModel(m){sim={...sim,title:m.title,spins:m.spins.map(([lab,iso,sh])=>({lab,iso,g:ISO[iso],sh})),J:m.J.map(j=>j.slice()),B:m.B.slice(),obs:m.obs,fwhm:m.fwhm,auto:true,tr:null,key:'',info:''}}
+function simState(){const{tr,key,busy,...o}=sim;return o}
+function simLoad(o){sim={...sim,...o,tr:null,key:'',busy:false}}
+const toT=(v,u)=>u==='MHz'?v/GH:u==='T'?v:u==='mT'?v/1e3:v/1e6;
+function simKey(B){return JSON.stringify([sim.spins.map(s=>[s.g,s.sh]),sim.J,B])}
+async function simCompute(Bt){
+ const N=sim.spins.length;if(!N)throw new Error('add at least one spin');if(N>12)throw new Error('the browser engine handles up to 12 spins');
+ for(const[i,j]of sim.J)if(i===j||i>=N||j>=N)throw new Error('a coupling points to a missing spin');
+ const nu=sim.spins.map(s=>s.g*1e6*Bt*(1+s.sh*1e-6)),g=sim.spins.map(s=>s.g/GH);
+ return simRun({nu,J:sim.J,g,N});
+}
+function simSpectrum(tr,Bt,label){
+ let obs=sim.obs,ref=0;const fw=Math.max(+sim.fwhm||.5,1e-3);
+ if(obs!=='lab'){ref=ISO[obs]*1e6*Bt;if(!ref){obs='lab'}}
+ const pts=[];let hm=0;
+ for(let i=0;i<tr.length;i+=2){const f=tr[i],st=tr[i+1];
+  if(obs==='lab')pts.push([Math.abs(f),st]);
+  else{const x=(f-ref)/ref*1e6;if(Math.abs(x)<3000)pts.push([x,st])}}
+ if(!pts.length)throw new Error(obs==='lab'?'no transitions':'no '+obs+' transitions near its Larmor frequency');
+ pts.forEach(p=>hm=Math.max(hm,p[1]));
+ const strong=pts.filter(p=>p[1]>hm*1e-3);
+ const fx=obs==='lab'?fw:fw/Math.abs(ref)*1e6;
+ let hi,lo;
+ if(sim.auto){hi=Math.max(...strong.map(p=>p[0]));lo=Math.min(...strong.map(p=>p[0]));const pad=Math.max(25*fx,.08*(hi-lo));hi+=pad;lo-=pad;if(obs==='lab')lo=Math.max(lo,hi>0?-pad:lo)}
+ else{hi=Math.max(sim.wa,sim.wb);lo=Math.min(sim.wa,sim.wb)}
+ if(!(hi>lo))throw new Error('empty display window');
+ const n=16384,dx=-(hi-lo)/(n-1),y=new Float64Array(n),hw=fx/2,h2=hw*hw,reach=Math.max(4,Math.ceil(300*hw/Math.abs(dx)));
+ for(const[x,st]of pts){if(x<lo-300*hw||x>hi+300*hw)continue;const c=Math.round((x-hi)/dx);for(let i=Math.max(0,c-reach);i<=Math.min(n-1,c+reach);i++){const d=hi+i*dx-x;y[i]+=st*h2/(d*d+h2)}}
+ let m=0;for(const v of y)m=Math.max(m,v);if(m>0)for(let i=0;i<n;i++)y[i]/=m;
+ const vis=pts.filter(p=>p[0]<=hi&&p[0]>=lo).sort((a,b)=>b[1]-a[1]).slice(0,2500);
+ return{name:label,nuc:obs==='lab'?'—':obs,sf:obs==='lab'?1:Math.abs(ref)/1e6,solvent:obs==='lab'?'—':'simulated',unit:obs==='lab'?'Hz':'ppm',x0:hi,dx,y0:y,sticks:vis.map(p=>[+p[0].toPrecision(10),+(p[1]/hm).toPrecision(5)]),sim:true};
+}
+async function simGo(asNew){
+ if(sim.busy)return;
+ const Bt=toT(+sim.B[0],sim.B[1]);if(!(Bt>=0))return toast('Enter a field value');
+ sim.busy=true;$('p-sim').innerHTML=pSim();
+ try{
+  const key=simKey(Bt);let ms=null,big=null;
+  if(!sim.tr||sim.key!==key){const r=await simCompute(Bt);sim.tr=r.tr;sim.key=key;ms=r.ms;big=r.big}
+  const o=simSpectrum(sim.tr,Bt,'Simulated: '+(sim.title||'spin system'));
+  const old=S.findIndex(s=>s.sim&&s.simMain);
+  if(!asNew&&old>=0){const p=S[old];S[old]=mk({...o,id:p.id,color:p.color,vis:true,simMain:true});act=old}
+  else{S.push(mk({...o,simMain:!asNew&&old<0}));act=S.length-1}
+  const N=sim.spins.length;
+  sim.info=ms!=null?`${N} spins · ${2**N} states · largest block ${big}×${big} · ${sim.tr.length/2} transitions · ${ms<1000?Math.round(ms)+' ms':(ms/1000).toFixed(1)+' s'}`:`Reused ${sim.tr.length/2} cached transitions; only the display was redrawn.`;
+  fit();
+ }catch(e){toast('Simulation: '+e.message)}
+ sim.busy=false;refresh();
+}
+async function simSweep(){
+ if(sim.busy)return;const n=Math.min(12,Math.max(2,Math.round(+sim.sw.n||2))),u=sim.B[1];
+ sim.busy=true;$('p-sim').innerHTML=pSim();
+ try{for(let k=0;k<n;k++){const v=+sim.sw.a+(sim.sw.b-sim.sw.a)*k/(n-1),Bt=toT(v,u);const r=await simCompute(Bt);const o=simSpectrum(r.tr,Bt,`${sim.title||'Sweep'} · ${+v.toPrecision(5)} ${u}`);S.push(mk(o))}
+  act=S.length-1;stacked=true;sim.info=`Field sweep: ${n} spectra added and stacked.`;fit()}catch(e){toast('Sweep: '+e.message)}
+ sim.busy=false;refresh();
+}
+function nearIso(g){let b='Custom',d=Infinity;for(const[k,v]of Object.entries(ISO)){const e=Math.abs(v-g)/Math.abs(v);if(e<d){d=e;b=k}}return d<.01?b:'Custom'}
+function importSet(text,name){
+ const L=text.split(/\r?\n/).map(l=>l.trim()).filter(l=>l.length);let i=0,title=name;
+ if(L[i]&&L[i][0]==='#'){title=L[i].slice(1).trim()||name;i++}
+ const num=l=>l.replace(/,(?=\d)/g,'.').split(/\s+/).map(Number);
+ const gs=num(L[i++]||''),sh=num(L[i++]||''),bf=num(L[i++]||'');
+ if(!gs.length||gs.some(v=>!isFinite(v)))throw new Error('could not read the gyromagnetic ratio line');
+ const J=[];while(i<L.length&&!/^graph/i.test(L[i])){const p=num(L[i]);if(p.length>=3&&p.every(isFinite))J.push([p[0]|0,p[1]|0,p[2]]);i++}
+ let gr=[],fw=.5,half=0;
+ if(i<L.length){gr=L[i].split(/\s+/).slice(1).map(Number);i++;i++;const f=num(L[i]||'');if(isFinite(f[0]))fw=f[0];if(isFinite(f[1]))half=f[1];i++}
+ for(;i<L.length;i++){const m=L[i].match(/^FWHM\s+(\S+)/i);if(m&&+m[1]>0)fw=+m[1]}
+ const spins=gs.map((g,k)=>{const iso=nearIso(g);return{lab:'S'+k,iso,g,sh:isFinite(sh[k])?sh[k]:0}});
+ const Bm=bf[0]||0,Bt=Bm/1e3,first=spins[gr[0]??0]||spins[0];
+ let obs='lab',auto=true,wa=0,wb=0;
+ if(Bt>.5&&first.iso!=='Custom')obs=first.iso;
+ else if(half>0&&gr.length<=1){const c=Math.abs(first.g*1e6*Bt*(1+first.sh*1e-6));auto=false;wa=c+half;wb=Math.max(0,c-half)}
+ sim={...sim,title,spins,J,B:[Bm,'mT'],obs,fwhm:fw,auto,wa,wb,tr:null,key:'',info:bf.length>=3?`The file defines a sweep from ${bf[0]} to ${bf[1]} mT; set it below and run the sweep.`:''};
+ if(bf.length>=3)sim.sw={a:bf[0],b:bf[1],n:Math.min(12,Math.max(2,Math.round((bf[1]-bf[0])/(bf[2]||1))+1))};
+ tab='sim';document.querySelectorAll('#tabs button').forEach(x=>x.setAttribute('aria-selected',x.dataset.t==='sim'));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='p-sim'));
+ setTimeout(()=>simGo(false),0);
+}
+function exportSet(){
+ const Bt=toT(+sim.B[0],sim.B[1]),gr=sim.spins.map((s,k)=>k).filter(k=>sim.obs==='lab'||sim.spins[k].iso===sim.obs).slice(0,1);
+ const half=sim.auto?0:Math.abs(sim.wa-sim.wb)/2;
+ return[`#${sim.title||'spin system'}`,sim.spins.map(s=>+s.g.toPrecision(8)).join(' '),sim.spins.map(s=>s.sh).join(' '),+(Bt*1e3).toPrecision(10),...sim.J.map(([i,j,v])=>`${Math.min(i,j)} ${Math.max(i,j)} ${v}`),'',`Graph ${gr.join(' ')||0}`,gr.map(()=>'1.2').join(' ')||'1.2',`${sim.fwhm} ${+half.toPrecision(6)}`].join('\n')+'\n';
+}
+function pSim(){
+ const N=sim.spins.length,isos=[...new Set(sim.spins.map(s=>s.iso).filter(i=>i!=='Custom'))];
+ const so=(sel,id)=>`<select id="${id}" aria-label="Spin">${sim.spins.map((s,k)=>`<option value="${k}"${k===sel?' selected':''}>${k} ${esc(s.lab)}</option>`).join('')}</select>`;
+ return`<div class="cols"><div><h3>Spin system</h3>
+ <div class="row"><label class="f" style="flex:1">Model library<select id="simModel"><option value="">Choose a model…</option>${MODELS.map((m,i)=>`<option value="${i}">${esc(m.title)}</option>`).join('')}</select></label></div>
+ <div class="row"><button data-a="setin">Import .set</button><button data-a="setout">Export .set</button><button data-a="simclr">New empty system</button></div>
+ <label class="f">Title<input id="simTitle" value="${esc(sim.title)}"></label>
+ <div class="scroll" style="margin-top:10px"><table><thead><tr><th>#</th><th>Label</th><th>Isotope</th><th>δ (ppm)</th><th>γ/2π (MHz/T)</th><th></th></tr></thead><tbody>${sim.spins.map((s,k)=>`<tr><td>${k}</td><td><input data-sp="${k}" data-f="lab" value="${esc(s.lab)}" style="width:5.5em" aria-label="Label"></td><td><select data-sp="${k}" data-f="iso" aria-label="Isotope">${[...Object.keys(ISO),'Custom'].map(i=>`<option${i===s.iso?' selected':''}>${i}</option>`).join('')}</select></td><td><input data-sp="${k}" data-f="sh" type="number" step="0.01" value="${s.sh}" aria-label="Shift"></td><td>${s.iso==='Custom'?`<input data-sp="${k}" data-f="g" type="number" step="0.001" value="${s.g}" aria-label="Gyromagnetic ratio">`:s.g}</td><td><button data-a="spdel" data-k="${k}" aria-label="Remove spin">✕</button></td></tr>`).join('')}</tbody></table></div>
+ <div class="row"><button data-a="spadd">Add spin</button><button data-a="spdup" ${N?'':'disabled'}>Duplicate last</button><span class="hint">${N}/12 spins · spin-½ only${N>10?' · 11–12 spins can take up to 15 s':''}</span></div>
+ <h3 style="margin-top:14px">J couplings (Hz)</h3>
+ <div class="scroll"><table><thead><tr><th>Spins</th><th>J (Hz)</th><th></th></tr></thead><tbody>${sim.J.map(([i,j,v],k)=>`<tr><td>${i} ${esc(sim.spins[i]?.lab??'?')} – ${j} ${esc(sim.spins[j]?.lab??'?')}</td><td><input data-jc="${k}" type="number" step="0.01" value="${v}" aria-label="Coupling constant"></td><td><button data-a="jdel" data-k="${k}" aria-label="Remove coupling">✕</button></td></tr>`).join('')}</tbody></table></div>
+ ${N>1?`<div class="row">${so(0,'jI')}${so(1,'jJ')}<input id="jV" type="number" step="0.01" value="7" aria-label="New J in Hz" style="width:6em"><button data-a="jadd">Add coupling</button></div>`:''}</div>
+ <div><h3>Field and display</h3>
+ <div class="row"><label class="f">Field<input id="simB" type="number" step="any" value="${sim.B[0]}" style="width:8em"></label><label class="f">Unit<select id="simBu">${['MHz','T','mT','µT'].map(u=>`<option${u===sim.B[1]?' selected':''}>${u}</option>`).join('')}</select></label></div>
+ <div class="row"><button data-a="bpre" data-v="0|µT">Zero field</button><button data-a="bpre" data-v="50|µT">Earth 50 µT</button><button data-a="bpre" data-v="60|MHz">60 MHz</button><button data-a="bpre" data-v="400|MHz">400 MHz</button><button data-a="bpre" data-v="600|MHz">600 MHz</button></div>
+ <p class="hint">MHz means the ¹H frequency, so 400 MHz is 9.40 T. Field now: ${(toT(+sim.B[0],sim.B[1])).toPrecision(4)} T.</p>
+ <div class="fg"><label class="f">Observe<select id="simObs">${isos.map(i=>`<option value="${i}"${i===sim.obs?' selected':''}>${i} (ppm)</option>`).join('')}<option value="lab"${sim.obs==='lab'?' selected':''}>All nuclei, lab frame (Hz)</option></select></label>
+ <label class="f">Line width FWHM (Hz)<input id="simFw" type="number" step="0.05" min="0.001" value="${sim.fwhm}"></label></div>
+ <div class="row"><label><input type="checkbox" id="simAuto" ${sim.auto?'checked':''} style="min-height:auto"> Automatic window</label>${sim.auto?'':`<label class="f">From<input id="simWa" type="number" step="any" value="${sim.wa}" style="width:7em"></label><label class="f">To<input id="simWb" type="number" step="any" value="${sim.wb}" style="width:7em"></label>`}</div>
+ <div class="row"><label><input type="checkbox" id="simSt" ${showSticks?'checked':''} style="min-height:auto"> Show transition sticks</label></div>
+ <div class="row"><button class="pri" data-a="simgo" ${sim.busy||!N?'disabled':''}>${sim.busy?'Calculating…':'Simulate'}</button><button data-a="simnew" ${sim.busy||!N?'disabled':''}>Add as new spectrum</button><button data-a="trcsv" ${sim.tr?'':'disabled'}>Transitions (CSV)</button></div>
+ <p class="hint" aria-live="polite">${esc(sim.info)}</p>
+ <h3 style="margin-top:14px">Field sweep</h3>
+ <div class="row"><label class="f">From (${esc(sim.B[1])})<input id="swA" type="number" step="any" value="${sim.sw.a}" style="width:7em"></label><label class="f">To<input id="swB" type="number" step="any" value="${sim.sw.b}" style="width:7em"></label><label class="f">Spectra<input id="swN" type="number" min="2" max="12" value="${sim.sw.n}" style="width:5em"></label><button data-a="sweep" ${sim.busy||!N?'disabled':''}>Run sweep</button></div>
+ <p class="hint">Exact simulation: the Hamiltonian (Zeeman with chemical shifts plus isotropic J) is split into blocks of total M<sub>z</sub> and diagonalized, so strong coupling, zero-field and Earth’s-field spectra come out right. Intensities are squared matrix elements of Σ(γ<sub>k</sub>/γ<sub>H</sub>)I<sub>kx</sub>; populations and relaxation aren’t modelled. Changing only the line width or window reuses cached transitions. The simulated spectrum lands in the plot like any other, so you can pick peaks, integrate and export it.</p></div></div>`;
+}
+function simAct(a,b){
+ if(!['setin','setout','simclr','spdel','spadd','spdup','jdel','jadd','bpre','simgo','simnew','trcsv','sweep'].includes(a))return false;
+ const k=+b.dataset.k;
+ if(a==='setin'){$('fin').click();toast('Choose a SpinSpec .set file');return true}
+ if(a==='setout'){save(((sim.title||'spin-system').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-')||'spin-system')+'.set',exportSet());return true}
+ if(a==='simclr'){sim={...sim,title:'New spin system',spins:[{lab:'H1',iso:'1H',g:ISO['1H'],sh:1}],J:[],tr:null,key:'',info:''}}
+ if(a==='spdel'){sim.spins.splice(k,1);sim.J=sim.J.filter(([i,j])=>i!==k&&j!==k).map(([i,j,v])=>[i>k?i-1:i,j>k?j-1:j,v])}
+ if(a==='spadd'){if(sim.spins.length>=12)return toast('Up to 12 spins'),true;sim.spins.push({lab:'H'+(sim.spins.length+1),iso:'1H',g:ISO['1H'],sh:1})}
+ if(a==='spdup'){if(sim.spins.length>=12)return toast('Up to 12 spins'),true;const l=sim.spins[sim.spins.length-1],n=sim.spins.length;sim.spins.push({...l,lab:l.lab+'′'});sim.J.filter(([i,j])=>i===n-1||j===n-1).forEach(([i,j,v])=>{const o=i===n-1?j:i;sim.J.push([Math.min(o,n),Math.max(o,n),v])})}
+ if(a==='jdel')sim.J.splice(k,1);
+ if(a==='jadd'){const i=+$('jI').value,j=+$('jJ').value,v=parseFloat($('jV').value);if(i===j||!isFinite(v))return toast('Pick two different spins and a J value'),true;const e=sim.J.find(([x,y])=>(x===Math.min(i,j)&&y===Math.max(i,j)));if(e)e[2]=v;else sim.J.push([Math.min(i,j),Math.max(i,j),v])}
+ if(a==='bpre'){const[v,u]=b.dataset.v.split('|');sim.B=[+v,u];if(+v===0||u==='µT')sim.obs='lab';else if(sim.obs==='lab'&&sim.spins[0])sim.obs=sim.spins[0].iso}
+ if(a==='simgo'){simGo(false);return true}
+ if(a==='simnew'){simGo(true);return true}
+ if(a==='sweep'){simSweep();return true}
+ if(a==='trcsv'){const t=[];for(let i=0;i<sim.tr.length;i+=2)t.push([sim.tr[i],sim.tr[i+1]]);t.sort((x,y)=>x[0]-y[0]);save(((sim.title||'transitions').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-')||'transitions')+'-transitions.csv','frequency_Hz,strength\n'+t.map(([f,s])=>`${f.toFixed(6)},${s.toExponential(6)}`).join('\n'));return true}
+ sim.tr=null;sim.key='';$('p-sim').innerHTML=pSim();snap();return true;
+}
+function simChg(t){
+ if(t.id==='simModel'){if(t.value!==''){simLoadModel(MODELS[+t.value]);$('p-sim').innerHTML=pSim();simGo(false)}return true}
+ if(t.dataset.sp!=null){const s=sim.spins[+t.dataset.sp],f=t.dataset.f;if(!s)return true;
+  if(f==='lab')s.lab=t.value||s.lab;else if(f==='iso'){s.iso=t.value;if(ISO[t.value])s.g=ISO[t.value]}else{const v=parseFloat(t.value);if(isFinite(v))s[f]=v}
+  if(f!=='lab'){sim.tr=null;sim.key=''}$('p-sim').innerHTML=pSim();return true}
+ if(t.dataset.jc!=null){const v=parseFloat(t.value);if(isFinite(v)){sim.J[+t.dataset.jc][2]=v;sim.tr=null;sim.key=''}return true}
+ const m={simTitle:()=>sim.title=t.value,simB:()=>sim.B[0]=parseFloat(t.value)||0,simBu:()=>sim.B[1]=t.value,simObs:()=>sim.obs=t.value,simFw:()=>sim.fwhm=Math.max(.001,parseFloat(t.value)||.5),simAuto:()=>sim.auto=t.checked,simWa:()=>sim.wa=parseFloat(t.value)||0,simWb:()=>sim.wb=parseFloat(t.value)||0,simSt:()=>{showSticks=t.checked;render()},swA:()=>sim.sw.a=parseFloat(t.value)||0,swB:()=>sim.sw.b=parseFloat(t.value)||0,swN:()=>sim.sw.n=parseInt(t.value)||6};
+ if(m[t.id]){m[t.id]();if(['simB','simBu','simObs','simAuto','simBu'].includes(t.id))$('p-sim').innerHTML=pSim();snap();return true}
+ return false;
+}
+simLoadModel(MODELS[0]);
+
+/* ---------- boot ---------- */
+function start(d){
+ try{if(d&&d.p){loadProject(d.p,true);refresh();return}}catch(e){}
+ example();
+}
+setMode('zoom');
+const hot=window.claude?.hot;
+if(hot&&hot.ready)hot.ready(start);else start(hot?.data??{});
+}
+</script>
+</body>
+</html>
